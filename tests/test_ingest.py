@@ -136,6 +136,16 @@ def counts(conn):
     }
 
 
+def dump(conn):
+    """Debug: print every row of every table counts() looks at (run pytest with -s)."""
+    for t in ("raw.files", "raw.observations", "core.observation", "core.observation_history"):
+        cur = conn.execute(f"SELECT * FROM {t}")
+        print(f"\n== {t} ==")
+        print(" | ".join(d.name for d in cur.description))
+        for row in cur.fetchall():
+            print(" | ".join(map(str, row)))
+
+
 def test_load_is_idempotent_and_keeps_revisions(conn, tmp_path):
     [src] = ingest.discover(write_fixture(tmp_path / "v1"))
     p = ingest.parse(src)
@@ -160,6 +170,35 @@ def test_load_is_idempotent_and_keeps_revisions(conn, tmp_path):
     ).fetchone()
     assert (old, new) == (1.5, 1.7)
 
+def test_incremental_load(conn, tmp_path):
+    NEW_DATA_CSV = '''﻿"Data Source","World Development Indicators",
+
+"Last Updated Date","2027-11-11",
+
+"Country Name","Country Code","Indicator Name","Indicator Code","2022"
+"Philippines","PHL","Test indicator (annual %)","TEST.IND","3.5",
+"Armenia","ARM","Test indicator (annual %)","TEST.IND","",
+"World","WLD","Test indicator (annual %)","TEST.IND","6",
+'''
+
+    [src] = ingest.discover(write_fixture(tmp_path / "v1", DATA_CSV))
+    p = ingest.parse(src)
+    assert ingest.load(conn, p, ["PHL", "WLD"], 2019, 2021, force=False) == "loaded"
+    first = counts(conn)
+    assert first == {"raw.files": 1, "raw.observations": 5,
+                     "core.observation": 5, "core.observation_history": 0}
+
+    # A newer download adds a new year.
+    [src2] = ingest.discover(write_fixture(tmp_path / "v2", NEW_DATA_CSV))
+    ingest.load(conn, ingest.parse(src2), ["PHL", "WLD"], 2021, 2022, force=False)
+    after = counts(conn)
+    assert after["raw.files"] == 2
+    assert after["core.observation"] == 7 # 5 old + 2 new (PHL and WLD)
+    assert after["core.observation_history"] == 0 # no revisions, just new rows
+    new_row = conn.execute(
+        "SELECT country_code, year, value FROM core.observation WHERE country_code='PHL' AND year=2022"
+    ).fetchone()
+    assert new_row == ("PHL", 2022, 3.5)
 
 def drop_schemas(conn):
     conn.execute("DROP SCHEMA IF EXISTS core CASCADE; DROP SCHEMA IF EXISTS raw CASCADE")

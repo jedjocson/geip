@@ -111,7 +111,9 @@ def read_last_updated(path: Path) -> date | None:
 
 def read_observations(path: Path) -> pd.DataFrame:
     """Turn the wide data file (one column per year) into one row per value."""
-    df = pd.read_csv(path, skiprows=4, encoding="utf-8-sig", dtype=str)
+    # index_col=False: data rows end with a trailing comma; if the header doesn't, pandas
+    # would otherwise take the first column as the index and shift every column left.
+    df = pd.read_csv(path, skiprows=4, encoding="utf-8-sig", dtype=str, index_col=False)
     df = df.loc[:, ~df.columns.str.startswith("Unnamed")]  # trailing comma on every row
     id_cols = ["Country Name", "Country Code", "Indicator Name", "Indicator Code"]
     year_cols = [c for c in df.columns if c not in id_cols]
