@@ -29,8 +29,8 @@ Constraint: use public data and free, locally runnable tools; no paid cloud serv
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
-createdb geip                                    # once
-export DATABASE_URL=postgresql://postgres:<password>@localhost:5432/geip
+docker compose up -d geip-db                     # Postgres on localhost:5433 (see "Scheduled refreshes")
+export DATABASE_URL=postgresql://postgres:<GEIP_DB_PASSWORD>@localhost:5433/geip
 
 .venv/bin/python ingest.py --dry-run             # download, parse + validate, no database
 .venv/bin/python ingest.py                       # download, create tables if missing, load
@@ -62,3 +62,16 @@ single chart with its unit, frequency and source date, plus a data table and CSV
 shows the four side by side. Turn on *Log scale* when countries differ by orders of magnitude (GDP,
 population). Aggregates such as "World" are available but not selected by default. Data is cached for
 5 minutes; *Reload data* refreshes it after an ingest.
+
+## Scheduled refreshes (Airflow, Docker Compose)
+
+```bash
+cp .env.example .env                 # fill in the <...> values (GEIP_DB_PASSWORD, Airflow keys, admin password)
+docker compose up -d --build         # geip-db, Airflow metadata DB, init, webserver, scheduler
+open http://localhost:8080           # Airflow UI; log in with AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD
+```
+
+The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_worldbank` then `ingest_worldbank`.
+It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` or `{"force": true}` to backfill.
+The data lives in the `geip-db` container, published on `localhost:5433`:
+`psql -h localhost -p 5433 -U postgres geip`. Containers restart with Docker, so make sure Docker starts at login.

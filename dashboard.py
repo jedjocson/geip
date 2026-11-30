@@ -4,7 +4,8 @@
 
 Reads core.observation (joined to core.country, core.indicator and raw.files) from
 DATABASE_URL, the same database ingest.py loads (default
-postgresql://postgres@localhost:5432/geip). Run ingest.py first.
+postgresql://postgres@localhost:5432/geip). For the compose database use
+postgresql://postgres:<GEIP_DB_PASSWORD>@localhost:5433/geip. Run ingest.py first.
 """
 
 from __future__ import annotations
