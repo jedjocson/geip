@@ -1,6 +1,6 @@
 """Weekly refresh of the GEIP World Bank indicators.
 
-    fetch_worldbank  ->  ingest_worldbank
+    fetch_worldbank  ->  ingest_worldbank  ->  dbt_build
 
 The repo is mounted at /opt/geip and on PYTHONPATH (see docker-compose.yml), so
 this calls fetch.py and ingest.py directly. Both are idempotent: unchanged
@@ -16,6 +16,7 @@ from datetime import timedelta
 import pendulum
 from airflow.decorators import dag, task
 from airflow.models.param import Param
+from airflow.operators.bash import BashOperator
 
 
 @dag(
@@ -54,7 +55,19 @@ def geip_refresh():
         if status:
             raise RuntimeError(f"ingest.py exited with status {status}")
 
-    fetch_worldbank() >> ingest_worldbank()
+    # Builds the staging views and marts tables, then runs every dbt test. A failing test
+    # fails the task, so bad data is flagged here instead of reaching the dashboard.
+    dbt_build = BashOperator(
+        task_id="dbt_build",
+        bash_command=(
+            "/opt/airflow/dbt-venv/bin/dbt build "
+            "--project-dir /opt/geip/dbt --profiles-dir /opt/geip/dbt"
+        ),
+        retries=1,
+        retry_delay=timedelta(minutes=5),
+    )
+
+    fetch_worldbank() >> ingest_worldbank() >> dbt_build
 
 
 geip_refresh()
