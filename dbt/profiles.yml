@@ -1,0 +1,15 @@
+# Connection comes from DATABASE_URL's parts, so the same DB as ingest.py is used.
+# Local:   DBT_HOST=localhost DBT_PORT=5433 DBT_PASSWORD=<GEIP_DB_PASSWORD> dbt build --profiles-dir .
+# Airflow: the compose file sets DBT_HOST=geip-db DBT_PORT=5432.
+geip:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('DBT_HOST', 'localhost') }}"
+      port: "{{ env_var('DBT_PORT', '5433') | as_number }}"
+      user: "{{ env_var('DBT_USER', 'postgres') }}"
+      password: "{{ env_var('DBT_PASSWORD', '') }}"
+      dbname: "{{ env_var('DBT_DBNAME', 'geip') }}"
+      schema: dbt
+      threads: 4

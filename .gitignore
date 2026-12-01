@@ -6,3 +6,7 @@ __pycache__/
 *.log
 
 *datasources/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml

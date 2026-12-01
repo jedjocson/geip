@@ -1,0 +1,51 @@
+version: 2
+
+models:
+  - name: stg_country
+    columns:
+      - name: country_code
+        data_tests: [unique, not_null]
+      - name: country_name
+        data_tests: [not_null]
+      - name: is_aggregate
+        data_tests: [not_null]
+
+  - name: stg_indicator
+    columns:
+      - name: indicator_code
+        data_tests: [unique, not_null]
+      - name: unit
+        description: '"unknown" means ingest.py has no unit for this indicator.'
+        data_tests:
+          - not_null
+      - name: frequency
+        data_tests:
+          - accepted_values:
+              arguments: {values: [annual, quarterly, monthly]}
+
+  - name: stg_observation
+    columns:
+      - name: country_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_country')
+                field: country_code
+      - name: indicator_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_indicator')
+                field: indicator_code
+      - name: year
+        data_tests: [not_null]
+      - name: value
+        data_tests: [not_null]
+      - name: file_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: source('raw', 'files')
+                field: file_id
