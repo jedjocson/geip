@@ -2,7 +2,7 @@
 #   docker compose build
 #   docker compose up airflow-init     # once: migrate metadata DB, create admin user
 #   docker compose up -d               # UI at http://localhost:8080
-# The GEIP data lives in the geip-db service (published on localhost:5433 for psql/dashboard).
+# The GEIP data lives in the geip-db service (published on localhost:5433 for psql/Metabase).
 
 x-airflow-common: &airflow-common
   # Only airflow-init has a build section; the others reuse this tag. Several

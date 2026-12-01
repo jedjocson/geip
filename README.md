@@ -69,17 +69,14 @@ export DBT_HOST=localhost DBT_PORT=5433
 
 dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the run.
 
-## Dashboard (Streamlit)
+## Dashboards (Metabase)
 
 ```bash
-.venv/bin/streamlit run dashboard.py             # http://localhost:8501, reads DATABASE_URL
+docker run -d -p 3000:3000 --name metabase metabase/metabase   # http://localhost:3000
 ```
 
-Line charts of `core.observation` with filters for indicator, countries and years. "One indicator" shows a
-single chart with its unit, frequency and source date, plus a data table and CSV download; "All indicators"
-shows the four side by side. Turn on *Log scale* when countries differ by orders of magnitude (GDP,
-population). Aggregates such as "World" are available but not selected by default. Data is cached for
-5 minutes; *Reload data* refreshes it after an ingest.
+Connect Metabase to the `geip` database as PostgreSQL (host `host.docker.internal`, port `5433`, user `postgres`,
+password `GEIP_DB_PASSWORD`) and build charts on the `core` schema.
 
 ## Scheduled refreshes (Airflow, Docker Compose)
 
