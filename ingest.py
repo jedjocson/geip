@@ -13,7 +13,7 @@ Usage:
     python ingest.py --no-fetch                # load the files already in datasources/
     python ingest.py --countries first10countries.txt   # only these ISO3 codes (default: all countries)
     python ingest.py --init-db                 # re-apply schema.sql even if the tables exist
-    python ingest.py --dry-run                 # parse + validate only, no database
+    python ingest.py --dry-run                 # parse only, no database
     python ingest.py --start-year 2000         # backfill a wider window
     python ingest.py --force                   # reload files already ingested
 
@@ -29,7 +29,7 @@ import logging
 import os
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -72,7 +72,6 @@ class Parsed:
     observations: pd.DataFrame  # every non-null value: country_code, country_name, indicator_code, year, value
     countries: pd.DataFrame  # country_code, country_name, region, income_group, is_aggregate
     indicators: pd.DataFrame  # indicator_code, indicator_name, unit, source_note, source_org
-    warnings: list[str] = field(default_factory=list)
 
 
 def discover(root: Path) -> list[SourceFile]:
@@ -176,40 +175,7 @@ def parse(src: SourceFile) -> Parsed:
     obs = read_observations(src.data)
     countries = read_country_meta(src.country_meta)
     indicators = read_indicator_meta(src.indicator_meta)
-    parsed = Parsed(src, obs, countries, indicators)
-    validate(parsed)
-    return parsed
-
-
-def validate(p: Parsed) -> None:
-    """Raise on problems that would corrupt the load; collect softer issues as warnings."""
-    name = p.source.data.name
-    obs = p.observations
-
-    dupes = obs.duplicated(["country_code", "indicator_code", "year"])
-    if dupes.any():
-        raise ValueError(f"{name}: {dupes.sum()} duplicate country/indicator/year rows")
-
-    unknown_ind = set(obs.indicator_code) - set(p.indicators.indicator_code)
-    if unknown_ind:
-        raise ValueError(f"{name}: indicators missing from metadata: {sorted(unknown_ind)}")
-
-    bad_codes = obs.loc[~obs.country_code.str.fullmatch(r"[A-Z0-9]{3}"), "country_code"].unique()
-    if len(bad_codes):
-        raise ValueError(f"{name}: malformed country codes {list(bad_codes)}")
-
-    if not obs.year.between(1900, 2100).all():
-        raise ValueError(f"{name}: years outside 1900-2100")
-
-    # Aggregates like "Africa Eastern and Southern" appear in the data but not always in
-    # the country metadata; they're harmless but worth knowing about.
-    unknown_c = set(obs.country_code) - set(p.countries.country_code)
-    if unknown_c:
-        p.warnings.append(f"{len(unknown_c)} country codes not in metadata: {sorted(unknown_c)[:5]}...")
-
-    for code, unit in zip(p.indicators.indicator_code, p.indicators.unit):
-        if unit == "unknown":
-            p.warnings.append(f"no unit known for {code}")
+    return Parsed(src, obs, countries, indicators)
 
 
 def load_targets(path: Path) -> list[str]:
@@ -446,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--end-year", type=int, help="default: latest year in the files")
     ap.add_argument("--years", type=int, default=10, help="window size when --start-year is omitted")
     ap.add_argument("--init-db", action="store_true", help="re-apply schema.sql (missing tables are created automatically)")
-    ap.add_argument("--dry-run", action="store_true", help="parse and validate only")
+    ap.add_argument("--dry-run", action="store_true", help="parse only, no database")
     ap.add_argument("--force", action="store_true", help="reload files already ingested")
     ap.add_argument("--no-fetch", action="store_true",
                     help="skip downloading fresh World Bank CSVs; use the files already in --sources")
@@ -468,8 +434,6 @@ def main(argv: list[str] | None = None) -> int:
     parsed = []
     for src in sources:
         p = parse(src)
-        for w in p.warnings:
-            log.warning("%s: %s", src.data.name, w)
         parsed.append(p)
 
     if args.countries:

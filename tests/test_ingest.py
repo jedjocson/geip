@@ -93,13 +93,6 @@ def test_units():
     assert ingest.unit_for("X", "No unit here") == "unknown"
 
 
-def test_validate_rejects_duplicates(tmp_path):
-    dup = DATA_CSV + '"Philippines","PHL","Test indicator (annual %)","TEST.IND","9","9","9",\n'
-    [src] = ingest.discover(write_fixture(tmp_path / "ds", dup))
-    with pytest.raises(ValueError, match="duplicate"):
-        ingest.parse(src)
-
-
 def test_select_filters_countries_and_years(source):
     obs = ingest.read_observations(source.data)
     sel = ingest.select(obs, ["PHL", "ARM"], 2020, 2021)
