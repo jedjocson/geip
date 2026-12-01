@@ -9,7 +9,7 @@ geip:
       host: "{{ env_var('DBT_HOST', 'localhost') }}"
       port: "{{ env_var('DBT_PORT', '5433') | as_number }}"
       user: "{{ env_var('DBT_USER', 'postgres') }}"
-      password: "{{ env_var('DBT_PASSWORD', '') }}"
+      password: "{{ env_var('DBT_PASSWORD', 'password') }}"
       dbname: "{{ env_var('DBT_DBNAME', 'geip') }}"
       schema: dbt
       threads: 4

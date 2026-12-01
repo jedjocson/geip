@@ -4,6 +4,7 @@ config-version: 2
 profile: geip
 
 model-paths: ["models"]
+seed-paths: ["seeds"]
 test-paths: ["tests"]
 target-path: "target"
 clean-targets: ["target", "dbt_packages"]
@@ -13,6 +14,18 @@ models:
     staging:
       +materialized: view
       +schema: staging
-    marts:
+    core:
       +materialized: table
-      +schema: marts
+      +schema: core
+
+seeds:
+  geip:
+    +schema: staging
+
+# Which observations reach core.observation. Override per run, e.g.
+#   dbt build --vars '{countries: [PHL, USA], start_year: 2000}'
+vars:
+  countries: []    # ISO3 codes; empty = every country (aggregates such as World are excluded)
+  start_year: null # default: end_year - years + 1
+  end_year: null   # default: latest year in the raw data
+  years: 10        # window size when start_year is not given

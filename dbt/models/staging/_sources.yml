@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: raw
     schema: raw
-    description: Loaded by ingest.py, exactly as parsed from the World Bank files.
+    description: Loaded by ingest.py exactly as parsed from the World Bank files.
     tables:
       - name: files
         columns:
@@ -15,12 +15,5 @@ sources:
             data_tests:
               - accepted_values: {arguments: {values: [pending, loaded, failed]}}
       - name: observations
-
-  - name: core
-    schema: core
-    description: Cleaned dimensions and current observations upserted by ingest.py.
-    tables:
-      - name: country
-      - name: indicator
-      - name: observation
-      - name: observation_history
+      - name: country_meta
+      - name: indicator_meta

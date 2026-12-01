@@ -1,2 +1,2 @@
-select * from {{ ref('stg_observation_revision') }}
+select * from {{ ref('observation_history') }}
 where old_value = new_value

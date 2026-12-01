@@ -1,7 +1,7 @@
 version: 2
 
 models:
-  - name: stg_country
+  - name: country
     columns:
       - name: country_code
         data_tests: [unique, not_null]
@@ -10,34 +10,33 @@ models:
       - name: is_aggregate
         data_tests: [not_null]
 
-  - name: stg_indicator
+  - name: indicator
     columns:
       - name: indicator_code
         data_tests: [unique, not_null]
       - name: unit
-        description: '"unknown" means ingest.py has no unit for this indicator.'
-        data_tests:
-          - not_null
+        description: '"unknown" means there is neither a seed entry nor a unit in the name.'
+        data_tests: [not_null]
       - name: frequency
         data_tests:
           - accepted_values:
               arguments: {values: [annual, quarterly, monthly]}
 
-  - name: stg_observation
+  - name: observation
     columns:
       - name: country_code
         data_tests:
           - not_null
           - relationships:
               arguments:
-                to: ref('stg_country')
+                to: ref('country')
                 field: country_code
       - name: indicator_code
         data_tests:
           - not_null
           - relationships:
               arguments:
-                to: ref('stg_indicator')
+                to: ref('indicator')
                 field: indicator_code
       - name: year
         data_tests: [not_null]
@@ -49,3 +48,8 @@ models:
               arguments:
                 to: source('raw', 'files')
                 field: file_id
+
+  - name: observation_history
+    columns:
+      - name: old_value
+        data_tests: [not_null]
