@@ -1,0 +1,111 @@
+version: 2
+
+# Wide tables for Metabase. Aggregates (World, regions) are excluded by core.observation
+# unless the `countries` var is set; is_aggregate is carried so they can be filtered.
+
+models:
+  - name: mart_indicator_by_country_year
+    description: One row per country, indicator and year, with names, units and year-over-year change.
+    columns:
+      - name: country_code
+        description: ISO3 country code.
+        data_tests: [not_null]
+      - name: country_name
+        description: Country name.
+        data_tests: [not_null]
+      - name: region
+        description: World Bank region; NULL for aggregates.
+      - name: income_group
+        description: World Bank income group.
+      - name: is_aggregate
+        description: True for World Bank aggregates such as World or income groups.
+        data_tests: [not_null]
+      - name: indicator_code
+        description: World Bank indicator code.
+        data_tests: [not_null]
+      - name: indicator_name
+        description: Indicator name.
+      - name: unit
+        description: Unit of the value, e.g. current US$ or annual %.
+      - name: frequency
+        description: Reporting frequency (annual, quarterly, monthly).
+      - name: year
+        description: Calendar year of the observation.
+        data_tests: [not_null]
+      - name: value
+        description: Current (latest-revision) value, in the indicator's unit.
+        data_tests: [not_null]
+      - name: yoy_change
+        description: Value minus the previous year's value; NULL if there is no row for year - 1.
+      - name: yoy_pct_change
+        description: yoy_change divided by the previous value (fraction, 0.05 = 5%); NULL if no prior year or prior value is 0. Not meaningful for percent-unit indicators.
+      - name: updated_at
+        description: When the underlying file was ingested.
+
+  - name: mart_country_year_wide
+    description: One row per country and year with one column per indicator, plus GDP per capita.
+    columns:
+      - name: country_code
+        description: ISO3 country code.
+        data_tests: [not_null]
+      - name: country_name
+        description: Country name.
+        data_tests: [not_null]
+      - name: region
+        description: World Bank region; NULL for aggregates.
+      - name: income_group
+        description: World Bank income group.
+      - name: is_aggregate
+        description: True for World Bank aggregates.
+        data_tests: [not_null]
+      - name: year
+        description: Calendar year.
+        data_tests: [not_null]
+      - name: gdp_usd
+        description: GDP in current US$.
+      - name: population
+        description: Total population (persons).
+      - name: gdp_per_capita
+        description: gdp_usd / population, current US$ per person; NULL if either is missing.
+      - name: inflation_pct
+        description: Consumer price inflation, annual %.
+      - name: unemployment_pct
+        description: Unemployment, % of total labor force (modeled ILO estimate).
+
+  - name: mart_indicator_latest
+    description: One row per country and indicator at that series' own latest year.
+    columns:
+      - name: country_code
+        description: ISO3 country code.
+        data_tests: [not_null]
+      - name: country_name
+        description: Country name.
+      - name: region
+        description: World Bank region; NULL for aggregates.
+      - name: income_group
+        description: World Bank income group.
+      - name: is_aggregate
+        description: True for World Bank aggregates.
+      - name: indicator_code
+        description: World Bank indicator code.
+        data_tests: [not_null]
+      - name: indicator_name
+        description: Indicator name.
+      - name: unit
+        description: Unit of the value.
+      - name: frequency
+        description: Reporting frequency.
+      - name: year
+        description: Year of the latest observation for this series.
+        data_tests: [not_null]
+      - name: value
+        description: Value at that year.
+        data_tests: [not_null]
+      - name: yoy_change
+        description: Change from the previous year; NULL if none.
+      - name: yoy_pct_change
+        description: Fractional change from the previous year; NULL if none.
+      - name: years_behind
+        description: Newest year in the data minus this row's year; 0 means current.
+      - name: updated_at
+        description: When the underlying file was ingested.
