@@ -33,23 +33,41 @@ docker compose up -d geip-db                     # Postgres on localhost:5433 (s
 export DATABASE_URL=postgresql://postgres:<GEIP_DB_PASSWORD>@localhost:5433/geip
 
 .venv/bin/python ingest.py --dry-run             # download, parse, no database
-.venv/bin/python ingest.py                       # download, create tables if missing, load
+.venv/bin/python ingest.py                       # download, create raw tables if missing, load them
 .venv/bin/python ingest.py                       # rerun: unchanged downloads are skipped
 .venv/bin/python ingest.py --no-fetch            # load the files already in datasources/ (offline)
 .venv/bin/python fetch.py                        # only download the latest CSVs into datasources/
-.venv/bin/python ingest.py --start-year 2000     # backfill a wider window
-.venv/bin/python ingest.py --countries first10countries.txt   # only these countries
+.venv/bin/dbt build --project-dir dbt --profiles-dir dbt     # then build core.* (see "Transformations")
 .venv/bin/pytest tests                           # DB tests need TEST_DATABASE_URL (a throwaway DB)
 ```
 
-By default every country in the World Bank metadata is loaded (aggregates such as World, regions and income
-groups are skipped). To limit it, pass a file of ISO3 codes: `--countries first10countries.txt`. Each `datasources/<folder>/` holds one World Bank download
-(`API_*.csv` + its two `Metadata_*` files); the folder name doesn't matter. Each run of `ingest.py` first
-re-downloads these from the World Bank (see `fetch.py`); if a download fails, the existing files are used.
+`ingest.py` only loads the raw schema, as the files give it: `raw.files` (one row per file, sha256, source date,
+status), `raw.observations` (every value as parsed, one row per country/indicator/year per file),
+`raw.country_meta` and `raw.indicator_meta`. Each `datasources/<folder>/` holds one World Bank download
+(`API_*.csv` + its two `Metadata_*` files); the folder name doesn't matter. Each run first re-downloads these
+(see `fetch.py`); if a download fails, the existing files are used. Everything else is built by dbt.
 
-Tables: `raw.files` (one row per file, sha256, source date, status), `raw.observations` (every value as parsed),
-`core.country`, `core.indicator` (with unit and frequency), `core.observation` (target countries and years),
-`core.observation_history` (previous values when a source revises a number).
+## Transformations and tests (dbt)
+
+```bash
+set -a; . ./.env; set +a                      # dbt doesn't read .env; this exports GEIP_DB_PASSWORD
+export DBT_HOST=localhost DBT_PORT=5433
+.venv/bin/dbt build --project-dir dbt --profiles-dir dbt      # build models, then run all tests
+.venv/bin/dbt build --project-dir dbt --profiles-dir dbt --vars '{countries: [PHL, USA], start_year: 2000}'
+```
+
+- `staging.*`: loaded files, every version of every value, countries and indicators (latest file wins).
+  The `indicator_units` seed gives the units; otherwise the text in parentheses in the indicator name is used.
+- `core.*`: `country`, `indicator`, `observation` (current value for the selected countries and years) and
+  `observation_history` (previous values when a newer file revises a number).
+- Selection vars (`dbt/dbt_project.yml`): `countries` (default: every country; aggregates such as World,
+  regions and income groups are skipped), `start_year`, `end_year`, `years` (window size, default 10; the
+  window ends at the latest year in the data). Widening or narrowing the selection is a dbt rebuild, no reload.
+- Tests (`dbt/models/**/*.yml`, `dbt/tests/`): unique/not-null keys, foreign keys between observations,
+  countries, indicators and files, ISO3 country-code format, year range, known units (warns), observations
+  trace to loaded files, loaded files reconcile with their raw rows.
+
+dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the run.
 
 ## Dashboard (Streamlit)
 
@@ -63,25 +81,6 @@ shows the four side by side. Turn on *Log scale* when countries differ by orders
 population). Aggregates such as "World" are available but not selected by default. Data is cached for
 5 minutes; *Reload data* refreshes it after an ingest.
 
-## Transformations and tests (dbt)
-
-`ingest.py` loads and cleans the files into `raw.*` and `core.*`. The dbt project in `dbt/` builds on `core.*`:
-
-```bash
-export DBT_HOST=localhost DBT_PORT=5433 DBT_PASSWORD=<GEIP_DB_PASSWORD>
-.venv/bin/dbt build --project-dir dbt --profiles-dir dbt      # build models, then run all tests
-.venv/bin/dbt test  --project-dir dbt --profiles-dir dbt      # tests only
-```
-
-- `staging.*` (views): one thin model per `core` table.
-- `marts.*` (tables): `fct_observation` (labelled current values, the shape the dashboard queries),
-  `fct_observation_change` (previous value, change and % change), `fct_latest_observation`, `fct_revision`.
-- Tests (`dbt/models/**/*.yml`, `dbt/tests/`): unique/not-null keys, foreign keys between observations,
-  countries, indicators and files, ISO3 country-code format, year range, known units (warns), observations
-  trace to loaded files, loaded files reconcile with their raw rows, `fct_observation` keeps every row.
-
-dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the run.
-
 ## Scheduled refreshes (Airflow, Docker Compose)
 
 ```bash
@@ -91,6 +90,6 @@ open http://localhost:8080           # Airflow UI; log in with AIRFLOW_ADMIN_USE
 ```
 
 The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_worldbank`, `ingest_worldbank`, then `dbt_build`.
-It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` or `{"force": true}` to backfill.
+It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` (dbt builds a wider window) or `{"force": true}` (reload raw files) to backfill.
 The data lives in the `geip-db` container, published on `localhost:5433`:
 `psql -h localhost -p 5433 -U postgres geip`. Containers restart with Docker, so make sure Docker starts at login.
