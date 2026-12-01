@@ -168,7 +168,7 @@ def parse(src: SourceFile) -> Parsed:
 def connect():
     import psycopg  # imported here so --dry-run works without the driver
 
-    url = os.environ.get("GEIP_DATABASE_URL", "postgresql://postgres:password@localhost:5433/geip")
+    url = os.environ.get("DATABASE_URL", "postgresql://postgres@localhost:5432/geip")
     return psycopg.connect(url)
 
 
