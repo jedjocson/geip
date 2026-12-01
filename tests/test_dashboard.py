@@ -10,8 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import dashboard  # noqa: E402
-import ingest  # noqa: E402
-from test_ingest import DB_URL, conn, write_fixture  # noqa: E402,F401  (database fixture)
+from dbt_runner import build  # noqa: E402
+from test_ingest import DB_URL, conn, load_fixture  # noqa: E402,F401  (database fixture)
 
 
 def frame():
@@ -89,9 +89,8 @@ def app(conn, monkeypatch):  # noqa: F811
 
 
 def test_page_with_data(app, conn, tmp_path):  # noqa: F811
-    [src] = ingest.discover(write_fixture(tmp_path / "ds"))
-    ingest.load(conn, ingest.parse(src), ["PHL", "WLD"], 2019, 2021, force=False)
-    conn.commit()  # the page reads over its own connection
+    load_fixture(conn, tmp_path / "ds")
+    build(conn, DB_URL, vars={"countries": ["PHL", "WLD"]})  # the page reads core.* built by dbt
 
     app.run()
     assert not app.exception
@@ -114,7 +113,8 @@ def test_page_with_data(app, conn, tmp_path):  # noqa: F811
     assert len(app.get("plotly_chart")) == 1  # one indicator in the fixture
 
 
-def test_page_with_empty_database(app):
+def test_page_with_empty_database(app, conn):  # noqa: F811
+    build(conn, DB_URL)  # core tables exist but hold no rows
     app.run()
     assert not app.exception
     assert "no observations" in app.warning[0].value
