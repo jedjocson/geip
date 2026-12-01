@@ -32,7 +32,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 docker compose up -d geip-db                     # Postgres on localhost:5433 (see "Scheduled refreshes")
 export DATABASE_URL=postgresql://postgres:<GEIP_DB_PASSWORD>@localhost:5433/geip
 
-.venv/bin/python ingest.py --dry-run             # download, parse + validate, no database
+.venv/bin/python ingest.py --dry-run             # download, parse, no database
 .venv/bin/python ingest.py                       # download, create tables if missing, load
 .venv/bin/python ingest.py                       # rerun: unchanged downloads are skipped
 .venv/bin/python ingest.py --no-fetch            # load the files already in datasources/ (offline)
@@ -63,6 +63,25 @@ shows the four side by side. Turn on *Log scale* when countries differ by orders
 population). Aggregates such as "World" are available but not selected by default. Data is cached for
 5 minutes; *Reload data* refreshes it after an ingest.
 
+## Transformations and tests (dbt)
+
+`ingest.py` loads and cleans the files into `raw.*` and `core.*`. The dbt project in `dbt/` builds on `core.*`:
+
+```bash
+export DBT_HOST=localhost DBT_PORT=5433 DBT_PASSWORD=<GEIP_DB_PASSWORD>
+.venv/bin/dbt build --project-dir dbt --profiles-dir dbt      # build models, then run all tests
+.venv/bin/dbt test  --project-dir dbt --profiles-dir dbt      # tests only
+```
+
+- `staging.*` (views): one thin model per `core` table.
+- `marts.*` (tables): `fct_observation` (labelled current values, the shape the dashboard queries),
+  `fct_observation_change` (previous value, change and % change), `fct_latest_observation`, `fct_revision`.
+- Tests (`dbt/models/**/*.yml`, `dbt/tests/`): unique/not-null keys, foreign keys between observations,
+  countries, indicators and files, ISO3 country-code format, year range, known units (warns), observations
+  trace to loaded files, loaded files reconcile with their raw rows, `fct_observation` keeps every row.
+
+dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the run.
+
 ## Scheduled refreshes (Airflow, Docker Compose)
 
 ```bash
@@ -71,7 +90,7 @@ docker compose up -d --build         # geip-db, Airflow metadata DB, init, webse
 open http://localhost:8080           # Airflow UI; log in with AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD
 ```
 
-The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_worldbank` then `ingest_worldbank`.
+The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_worldbank`, `ingest_worldbank`, then `dbt_build`.
 It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` or `{"force": true}` to backfill.
 The data lives in the `geip-db` container, published on `localhost:5433`:
 `psql -h localhost -p 5433 -U postgres geip`. Containers restart with Docker, so make sure Docker starts at login.
