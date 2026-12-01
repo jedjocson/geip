@@ -76,7 +76,7 @@ docker run -d -p 3000:3000 --name metabase metabase/metabase   # http://localhos
 ```
 
 Connect Metabase to the `geip` database as PostgreSQL (host `host.docker.internal`, port `5433`, user `postgres`,
-password `GEIP_DB_PASSWORD`) and build charts on the `core` schema.
+password `GEIP_DB_PASSWORD`) and build charts on the `marts` schema.
 
 ## Scheduled refreshes (Airflow, Docker Compose)
 
@@ -90,3 +90,32 @@ The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_w
 It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` (dbt builds a wider window) or `{"force": true}` (reload raw files) to backfill.
 The data lives in the `geip-db` container, published on `localhost:5433`:
 `psql -h localhost -p 5433 -U postgres geip`. Containers restart with Docker, so make sure Docker starts at login.
+
+## How the pipeline works
+
+Every Monday morning the system automatically updates itself. Airflow runs one job, named `geip_refresh`, made of three steps. Each step starts only when the one before it has finished without problems.
+
+```mermaid
+flowchart LR
+    A["1. Fetch<br/>Download the latest<br/>World Bank files"] --> B["2. Load<br/>Store the files in<br/>the database as-is"]
+    B --> C["3. Build and check<br/>Clean the data, build the<br/>report tables, run quality checks"]
+    C --> D[("Metabase<br/>dashboards")]
+```
+
+| Step | What happens | Why it matters |
+|---|---|---|
+| **1. Fetch** (`fetch_worldbank`) | Downloads the newest indicator files (GDP, population, inflation, unemployment) from the World Bank. | Gets us the latest published numbers. Files that haven't changed are skipped. |
+| **2. Load** (`ingest_worldbank`) | Copies the downloaded files into the database, untouched. | Keeps an exact record of what the World Bank sent us, so any number can be traced back to its source file. |
+| **3. Build and check** (`dbt_build`) | Cleans the raw data, builds the ready-to-chart tables that Metabase reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
+
+**What this means for dashboard users**
+
+- Dashboards show data as of the last successful Monday run. Nothing needs to be done to refresh them.
+- If the run fails, the job is flagged red in Airflow so someone can look into it. Tables built before the failure may already hold the new numbers, so a red run is a signal to check before relying on the dashboards.
+- It's safe to run the job again: re-running never duplicates data.
+
+**What to do if something looks wrong**
+
+1. Open Airflow at http://localhost:8080 and find `geip_refresh`.
+2. Green squares mean a step worked. A red square marks the step that failed. Click it, then **Logs**, to see why.
+3. After fixing the problem, click the red step and choose **Clear** to retry. You can also press the play button to run the whole job on demand.
