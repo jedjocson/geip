@@ -19,7 +19,7 @@ Usage:
     python ingest.py --dry-run                 # parse only, no database
     python ingest.py --force                   # reload files already ingested
 
-Connection comes from DATABASE_URL (default postgresql://postgres@localhost:5432/geip);
+Connection comes from DATABASE_URL, set in the environment or in .env (default postgresql://postgres@localhost:5432/geip);
 the password can come from PGPASSWORD or ~/.pgpass.
 """
 
@@ -294,6 +294,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-fetch", action="store_true",
                     help="skip downloading fresh World Bank CSVs; use the files already in --sources")
     args = ap.parse_args(argv)
+
+    try:  # pick up DATABASE_URL etc. from .env; real environment variables win
+        from dotenv import load_dotenv
+
+        load_dotenv(ROOT / ".env")
+    except ImportError:
+        pass
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
