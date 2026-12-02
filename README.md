@@ -2,6 +2,9 @@
 
 Project brief  •  Beginner-friendly  •  Zero additional infrastructure budget
 
+> **Getting started:** see [SETUP.md](SETUP.md) to install and run everything locally (Docker, Airflow, Metabase)
+> and for the development commands.
+
 ## Objective
 Build an automated data platform that collects, standardizes and analyzes economic indicators across countries. Focus on foundational data engineering skills and a reproducible pipeline rather than a complex frontend.
 
@@ -25,21 +28,10 @@ Python (requests, Pandas) · PostgreSQL · dbt Core · Apache Airflow · Metabas
 - Dashboard covering GDP, inflation, unemployment and population; README with local setup, architecture and pipeline execution instructions.
 - Initial scope: 10 countries, four indicators and 10 years of available data; expand after the pipeline is reliable. Optional: IMF integration and anomaly detection.
 Constraint: use public data and free, locally runnable tools; no paid cloud services required.
-## Running the ingestion (World Bank CSVs)
 
-```bash
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
-docker compose up -d geip-db                     # Postgres on localhost:5433 (see "Scheduled refreshes")
-export DATABASE_URL=postgresql://postgres:<GEIP_DB_PASSWORD>@localhost:5433/geip
+## Ingestion (World Bank CSVs)
 
-.venv/bin/python ingest.py --dry-run             # download, parse, no database
-.venv/bin/python ingest.py                       # download, create raw tables if missing, load them
-.venv/bin/python ingest.py                       # rerun: unchanged downloads are skipped
-.venv/bin/python ingest.py --no-fetch            # load the files already in datasources/ (offline)
-.venv/bin/python fetch.py                        # only download the latest CSVs into datasources/
-.venv/bin/dbt build --project-dir dbt --profiles-dir dbt     # then build core.* (see "Transformations")
-.venv/bin/pytest tests                           # DB tests need TEST_DATABASE_URL (a throwaway DB)
-```
+Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
 
 `ingest.py` only loads the raw schema, as the files give it: `raw.files` (one row per file, sha256, source date,
 status), `raw.observations` (every value as parsed, one row per country/indicator/year per file),
@@ -49,12 +41,7 @@ status), `raw.observations` (every value as parsed, one row per country/indicato
 
 ## Transformations and tests (dbt)
 
-```bash
-set -a; . ./.env; set +a                      # dbt doesn't read .env; this exports GEIP_DB_PASSWORD
-export DBT_HOST=localhost DBT_PORT=5433
-.venv/bin/dbt build --project-dir dbt --profiles-dir dbt      # build models, then run all tests
-.venv/bin/dbt build --project-dir dbt --profiles-dir dbt --vars '{countries: [PHL, USA], start_year: 2000}'
-```
+Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
 
 - `staging.*`: loaded files, every version of every value, countries and indicators (latest file wins).
   The `indicator_units` seed gives the units; otherwise the text in parentheses in the indicator name is used.
@@ -71,20 +58,13 @@ dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the ru
 
 ## Dashboards (Metabase)
 
-```bash
-docker run -d -p 3000:3000 --name metabase metabase/metabase   # http://localhost:3000
-```
-
-Connect Metabase to the `geip` database as PostgreSQL (host `host.docker.internal`, port `5433`, user `postgres`,
-password `GEIP_DB_PASSWORD`) and build charts on the `marts` schema.
+Metabase (http://localhost:3000) reads the `marts` schema of the `geip` database. Setup:
+[SETUP.md, part 5](SETUP.md#5-dashboards-metabase).
 
 ## Scheduled refreshes (Airflow, Docker Compose)
 
-```bash
-cp .env.example .env                 # fill in the <...> values (GEIP_DB_PASSWORD, Airflow keys, admin password)
-docker compose up -d --build         # geip-db, Airflow metadata DB, init, webserver, scheduler
-open http://localhost:8080           # Airflow UI; log in with AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD
-```
+`docker compose up -d --build` starts `geip-db`, Airflow's metadata DB, `airflow-init`, the webserver
+(http://localhost:8080) and the scheduler. Setup: [SETUP.md, parts 2–4](SETUP.md#2-configure).
 
 The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_worldbank`, `ingest_worldbank`, then `dbt_build`.
 It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` (dbt builds a wider window) or `{"force": true}` (reload raw files) to backfill.
