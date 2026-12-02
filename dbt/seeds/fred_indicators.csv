@@ -1,0 +1,4 @@
+indicator_code,indicator_name,source_org
+LRHUTTTT,"Unemployment rate, monthly, seasonally adjusted (% of labor force)",OECD via FRED
+IRSTCI01,"Short-term interest rate: call money / interbank immediate rate (% per annum)",OECD via FRED
+IRLTLT01,"Long-term interest rate: 10-year government bond yield (% per annum)",OECD via FRED

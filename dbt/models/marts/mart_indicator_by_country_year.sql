@@ -1,24 +1,20 @@
--- One row per country / indicator / year, with names and units already joined in.
+-- One row per country / indicator / year: the annual indicators (World Bank) only. Monthly
+-- and quarterly series are in mart_indicator_by_period.
 -- yoy_* compare with the row for year - 1: NULL for the first year or after a gap.
 select
-    o.country_code,
-    c.country_name,
-    c.region,
-    c.income_group,
-    c.is_aggregate,
-    o.indicator_code,
-    i.indicator_name,
-    i.unit,
-    i.frequency,
-    o.year,
-    o.value,
-    o.value - p.value as yoy_change,
-    (o.value - p.value) / nullif(p.value, 0) as yoy_pct_change,
-    o.updated_at
-from {{ ref('observation') }} o
-join {{ ref('country') }} c using (country_code)
-join {{ ref('indicator') }} i using (indicator_code)
-left join {{ ref('observation') }} p
-    on p.country_code = o.country_code
-   and p.indicator_code = o.indicator_code
-   and p.year = o.year - 1
+    country_code,
+    country_name,
+    region,
+    income_group,
+    is_aggregate,
+    indicator_code,
+    indicator_name,
+    unit,
+    frequency,
+    year,
+    value,
+    yoy_change,
+    yoy_pct_change,
+    updated_at
+from {{ ref('mart_indicator_by_period') }}
+where frequency = 'annual'

@@ -4,8 +4,56 @@ version: 2
 # unless the `countries` var is set; is_aggregate is carried so they can be filtered.
 
 models:
+  - name: mart_indicator_by_period
+    description: One row per country, indicator and period at any frequency (annual World Bank, monthly FRED), with names, units and changes.
+    columns:
+      - name: country_code
+        description: ISO3 country code.
+        data_tests: [not_null]
+      - name: country_name
+        description: Country name.
+        data_tests: [not_null]
+      - name: region
+        description: World Bank region; NULL for aggregates.
+      - name: income_group
+        description: World Bank income group.
+      - name: is_aggregate
+        description: True for World Bank aggregates.
+        data_tests: [not_null]
+      - name: indicator_code
+        description: World Bank indicator code, or the FRED series stem (e.g. LRHUTTTT) for FRED indicators.
+        data_tests: [not_null]
+      - name: indicator_name
+        description: Indicator name.
+      - name: unit
+        description: Unit of the value.
+      - name: frequency
+        description: Reporting frequency (annual, quarterly, monthly). Filter on this before comparing values.
+        data_tests: [not_null]
+      - name: source
+        description: worldbank or fred.
+      - name: period_date
+        description: First day of the period (Jan 1 for annual data, the 1st of the month for monthly).
+        data_tests: [not_null]
+      - name: year
+        description: Calendar year of period_date.
+        data_tests: [not_null]
+      - name: period_label
+        description: '2025 (annual), 2025-09 (monthly) or 2025-Q3 (quarterly).'
+      - name: value
+        description: Current (latest-revision) value, in the indicator's unit.
+        data_tests: [not_null]
+      - name: period_change
+        description: Value minus the previous period's value (previous month for monthly data); NULL if missing.
+      - name: yoy_change
+        description: Value minus the value for the same period one year earlier; NULL if missing.
+      - name: yoy_pct_change
+        description: yoy_change divided by the earlier value (fraction); NULL if missing or 0. Not meaningful for percent-unit indicators.
+      - name: updated_at
+        description: When the underlying file was ingested.
+
   - name: mart_indicator_by_country_year
-    description: One row per country, indicator and year, with names, units and year-over-year change.
+    description: One row per country, indicator and year for the annual (World Bank) indicators, with names, units and year-over-year change.
     columns:
       - name: country_code
         description: ISO3 country code.
@@ -73,7 +121,7 @@ models:
         description: Unemployment, % of total labor force (modeled ILO estimate).
 
   - name: mart_indicator_latest
-    description: One row per country and indicator at that series' own latest year.
+    description: One row per country and indicator at that series' own latest period, any frequency.
     columns:
       - name: country_code
         description: ISO3 country code.
@@ -106,6 +154,12 @@ models:
       - name: yoy_pct_change
         description: Fractional change from the previous year; NULL if none.
       - name: years_behind
-        description: Newest year in the data minus this row's year; 0 means current.
+        description: Newest year among indicators of the same frequency minus this row's year; 0 means current.
       - name: updated_at
         description: When the underlying file was ingested.
+      - name: period_date
+        description: First day of the latest period.
+      - name: period_label
+        description: '2025 (annual) or 2025-09 (monthly).'
+      - name: source
+        description: worldbank or fred.

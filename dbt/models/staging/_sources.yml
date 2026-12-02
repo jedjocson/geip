@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: raw
     schema: raw
-    description: Loaded by ingest.py exactly as parsed from the World Bank files.
+    description: Loaded by ingest.py (World Bank) and ingest_fred.py (FRED) exactly as parsed.
     tables:
       - name: files
         columns:
@@ -14,6 +14,14 @@ sources:
           - name: status
             data_tests:
               - accepted_values: {arguments: {values: [pending, loaded, failed]}}
+          - name: source
+            data_tests:
+              - accepted_values: {arguments: {values: [worldbank, fred]}}
       - name: observations
       - name: country_meta
       - name: indicator_meta
+      - name: fred_series
+        columns:
+          - name: file_id
+            data_tests: [unique, not_null]
+      - name: fred_observations

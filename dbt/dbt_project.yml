@@ -30,5 +30,5 @@ seeds:
 vars:
   countries: []    # ISO3 codes; empty = every country (aggregates such as World are excluded)
   start_year: null # default: end_year - years + 1
-  end_year: null   # default: latest year in the raw data
+  end_year: null   # default: latest year in the raw data, per frequency (annual, monthly)
   years: 10        # window size when start_year is not given

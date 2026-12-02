@@ -41,6 +41,7 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCES = ROOT / "datasources"
 SCHEMA_FILE = ROOT / "schema.sql"
 SOURCE = "worldbank"
+RAW_TABLES = ("raw.observations", "raw.country_meta", "raw.indicator_meta")  # rows keyed by file_id
 
 log = logging.getLogger("ingest")
 
@@ -232,11 +233,12 @@ def load(conn, p: Parsed, force: bool = False) -> str:
     return "loaded"
 
 
-def _register_file(conn, src: SourceFile, rel: str, existing) -> int:
+def _register_file(conn, src, rel: str, existing, source: str = SOURCE, tables=RAW_TABLES) -> int:
+    """Return the file_id for src: a new raw.files row, or the existing one emptied for a reload."""
     if existing:
         file_id = existing[0]
-        for table in ("observations", "country_meta", "indicator_meta"):
-            conn.execute(f"DELETE FROM raw.{table} WHERE file_id = %s", (file_id,))
+        for table in tables:
+            conn.execute(f"DELETE FROM {table} WHERE file_id = %s", (file_id,))
         conn.execute(
             "UPDATE raw.files SET status = 'pending', path = %s WHERE file_id = %s", (rel, file_id)
         )
@@ -244,7 +246,7 @@ def _register_file(conn, src: SourceFile, rel: str, existing) -> int:
     return conn.execute(
         """INSERT INTO raw.files (source, path, sha256, source_updated)
            VALUES (%s, %s, %s, %s) RETURNING file_id""",
-        (SOURCE, rel, src.sha256, src.source_updated),
+        (source, rel, src.sha256, src.source_updated),
     ).fetchone()[0]
 
 
@@ -269,14 +271,14 @@ def _copy_meta(conn, file_id: int, p: Parsed) -> None:
             cp.write_row((file_id, r.indicator_code, r.indicator_name, r.source_note, r.source_org))
 
 
-def _mark_failed(conn, src: SourceFile, rel: str, exc: Exception) -> None:
+def _mark_failed(conn, src, rel: str, exc: Exception, source: str = SOURCE) -> None:
     try:
         with conn.transaction():
             conn.execute(
                 """INSERT INTO raw.files (source, path, sha256, source_updated, status, error)
                    VALUES (%s, %s, %s, %s, 'failed', %s)
                    ON CONFLICT (sha256) DO UPDATE SET status = 'failed', error = EXCLUDED.error""",
-                (SOURCE, rel, src.sha256, src.source_updated, f"{type(exc).__name__}: {exc}"),
+                (source, rel, src.sha256, src.source_updated, f"{type(exc).__name__}: {exc}"),
             )
     except Exception:  # don't hide the original error
         log.exception("could not record failure for %s", rel)

@@ -3,6 +3,7 @@ with changes as (
     select
         country_code,
         indicator_code,
+        period_date,
         year,
         lag(value) over w as old_value,
         value as new_value,
@@ -10,11 +11,11 @@ with changes as (
         file_id as new_file_id,
         ingested_at as changed_at
     from {{ ref('stg_observation_version') }}
-    window w as (partition by country_code, indicator_code, year order by version)
+    window w as (partition by country_code, indicator_code, period_date order by version)
 )
 
 select c.*
 from changes c
-join {{ ref('observation') }} o using (country_code, indicator_code, year)
+join {{ ref('observation') }} o using (country_code, indicator_code, period_date)
 where c.old_value is distinct from c.new_value
   and c.old_file_id is not null

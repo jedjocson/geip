@@ -1,4 +1,4 @@
--- Global Economic Intelligence Platform: raw storage for World Bank CSV ingestion.
+-- Global Economic Intelligence Platform: raw storage for World Bank CSV and FRED ingestion.
 -- Safe to run repeatedly. The core, staging and marts schemas are built by dbt (see dbt/).
 
 CREATE SCHEMA IF NOT EXISTS raw;
@@ -6,10 +6,10 @@ CREATE SCHEMA IF NOT EXISTS raw;
 -- One row per source file we have seen. sha256 makes reruns idempotent.
 CREATE TABLE IF NOT EXISTS raw.files (
     file_id         serial PRIMARY KEY,
-    source          text        NOT NULL,          -- e.g. 'worldbank'
+    source          text        NOT NULL,          -- 'worldbank' or 'fred'
     path            text        NOT NULL,
     sha256          char(64)    NOT NULL UNIQUE,
-    source_updated  date,                          -- "Last Updated Date" from the file header
+    source_updated  date,                          -- World Bank "Last Updated Date"; FRED last_updated
     ingested_at     timestamptz NOT NULL DEFAULT now(),
     status          text        NOT NULL DEFAULT 'pending'
                     CHECK (status IN ('pending', 'loaded', 'failed')),
@@ -48,4 +48,25 @@ CREATE TABLE IF NOT EXISTS raw.indicator_meta (
     source_note     text,
     source_org      text,
     PRIMARY KEY (file_id, indicator_code)
+);
+
+-- FRED (ingest_fred.py): one file per series. The series metadata exactly as FRED gave it.
+CREATE TABLE IF NOT EXISTS raw.fred_series (
+    file_id             integer PRIMARY KEY REFERENCES raw.files(file_id) ON DELETE CASCADE,
+    series_id           text    NOT NULL,
+    title               text,
+    units               text,
+    frequency           text,                      -- e.g. 'Monthly'
+    seasonal_adjustment text,
+    last_updated        text,                      -- e.g. '2026-11-04 07:50:03-06'
+    notes               text
+);
+
+-- Every non-missing FRED value, one row per series and date (the first day of the period).
+CREATE TABLE IF NOT EXISTS raw.fred_observations (
+    file_id         integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
+    series_id       text    NOT NULL,
+    obs_date        date    NOT NULL,
+    value           double precision NOT NULL,
+    PRIMARY KEY (file_id, obs_date)
 );

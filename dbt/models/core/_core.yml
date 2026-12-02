@@ -15,10 +15,11 @@ models:
       - name: indicator_code
         data_tests: [unique, not_null]
       - name: unit
-        description: '"unknown" means there is neither a seed entry nor a unit in the name.'
+        description: '"unknown" means there is neither a seed entry nor a unit in the name or FRED metadata.'
         data_tests: [not_null]
       - name: frequency
         data_tests:
+          - not_null
           - accepted_values:
               arguments: {values: [annual, quarterly, monthly]}
 
@@ -38,6 +39,14 @@ models:
               arguments:
                 to: ref('indicator')
                 field: indicator_code
+      - name: frequency
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments: {values: [annual, quarterly, monthly]}
+      - name: period_date
+        description: First day of the period (the year for annual data, the month for monthly).
+        data_tests: [not_null]
       - name: year
         data_tests: [not_null]
       - name: value

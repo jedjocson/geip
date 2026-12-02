@@ -161,7 +161,7 @@ def test_failed_load_is_recorded_and_rolled_back(conn, tmp_path, monkeypatch):
 
 def test_ensure_schema_creates_missing_tables(conn):
     drop_schemas(conn)
-    assert len(ingest.missing_tables(conn)) == 4
+    assert len(ingest.missing_tables(conn)) == 6
     ingest.ensure_schema(conn)
     assert ingest.missing_tables(conn) == []
 
