@@ -1,16 +1,10 @@
-"""Load KEY=VALUE pairs from the project's .env into os.environ before tests run.
+"""Load the project's .env into os.environ before tests run.
 
-Variables already set in the shell take precedence over the file.
+Variables already set in the shell take precedence over the file. ${VAR} references
+(e.g. TEST_DATABASE_URL built from GEIP_DB_PASSWORD) are expanded by python-dotenv.
 """
-import os
 from pathlib import Path
 
-ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+from dotenv import load_dotenv
 
-if ENV_FILE.exists():
-    for line in ENV_FILE.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.removeprefix("export ").split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
