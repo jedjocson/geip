@@ -1,0 +1,19 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    description: Loaded by ingest.py exactly as parsed from the World Bank files.
+    tables:
+      - name: files
+        columns:
+          - name: file_id
+            data_tests: [unique, not_null]
+          - name: sha256
+            data_tests: [unique, not_null]
+          - name: status
+            data_tests:
+              - accepted_values: {arguments: {values: [pending, loaded, failed]}}
+      - name: observations
+      - name: country_meta
+      - name: indicator_meta

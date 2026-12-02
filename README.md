@@ -32,36 +32,51 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 docker compose up -d geip-db                     # Postgres on localhost:5433 (see "Scheduled refreshes")
 export DATABASE_URL=postgresql://postgres:<GEIP_DB_PASSWORD>@localhost:5433/geip
 
-.venv/bin/python ingest.py --dry-run             # download, parse + validate, no database
-.venv/bin/python ingest.py                       # download, create tables if missing, load
+.venv/bin/python ingest.py --dry-run             # download, parse, no database
+.venv/bin/python ingest.py                       # download, create raw tables if missing, load them
 .venv/bin/python ingest.py                       # rerun: unchanged downloads are skipped
 .venv/bin/python ingest.py --no-fetch            # load the files already in datasources/ (offline)
 .venv/bin/python fetch.py                        # only download the latest CSVs into datasources/
-.venv/bin/python ingest.py --start-year 2000     # backfill a wider window
-.venv/bin/python ingest.py --countries first10countries.txt   # only these countries
+.venv/bin/dbt build --project-dir dbt --profiles-dir dbt     # then build core.* (see "Transformations")
 .venv/bin/pytest tests                           # DB tests need TEST_DATABASE_URL (a throwaway DB)
 ```
 
-By default every country in the World Bank metadata is loaded (aggregates such as World, regions and income
-groups are skipped). To limit it, pass a file of ISO3 codes: `--countries first10countries.txt`. Each `datasources/<folder>/` holds one World Bank download
-(`API_*.csv` + its two `Metadata_*` files); the folder name doesn't matter. Each run of `ingest.py` first
-re-downloads these from the World Bank (see `fetch.py`); if a download fails, the existing files are used.
+`ingest.py` only loads the raw schema, as the files give it: `raw.files` (one row per file, sha256, source date,
+status), `raw.observations` (every value as parsed, one row per country/indicator/year per file),
+`raw.country_meta` and `raw.indicator_meta`. Each `datasources/<folder>/` holds one World Bank download
+(`API_*.csv` + its two `Metadata_*` files); the folder name doesn't matter. Each run first re-downloads these
+(see `fetch.py`); if a download fails, the existing files are used. Everything else is built by dbt.
 
-Tables: `raw.files` (one row per file, sha256, source date, status), `raw.observations` (every value as parsed),
-`core.country`, `core.indicator` (with unit and frequency), `core.observation` (target countries and years),
-`core.observation_history` (previous values when a source revises a number).
-
-## Dashboard (Streamlit)
+## Transformations and tests (dbt)
 
 ```bash
-.venv/bin/streamlit run dashboard.py             # http://localhost:8501, reads DATABASE_URL
+set -a; . ./.env; set +a                      # dbt doesn't read .env; this exports GEIP_DB_PASSWORD
+export DBT_HOST=localhost DBT_PORT=5433
+.venv/bin/dbt build --project-dir dbt --profiles-dir dbt      # build models, then run all tests
+.venv/bin/dbt build --project-dir dbt --profiles-dir dbt --vars '{countries: [PHL, USA], start_year: 2000}'
 ```
 
-Line charts of `core.observation` with filters for indicator, countries and years. "One indicator" shows a
-single chart with its unit, frequency and source date, plus a data table and CSV download; "All indicators"
-shows the four side by side. Turn on *Log scale* when countries differ by orders of magnitude (GDP,
-population). Aggregates such as "World" are available but not selected by default. Data is cached for
-5 minutes; *Reload data* refreshes it after an ingest.
+- `staging.*`: loaded files, every version of every value, countries and indicators (latest file wins).
+  The `indicator_units` seed gives the units; otherwise the text in parentheses in the indicator name is used.
+- `core.*`: `country`, `indicator`, `observation` (current value for the selected countries and years) and
+  `observation_history` (previous values when a newer file revises a number).
+- Selection vars (`dbt/dbt_project.yml`): `countries` (default: every country; aggregates such as World,
+  regions and income groups are skipped), `start_year`, `end_year`, `years` (window size, default 10; the
+  window ends at the latest year in the data). Widening or narrowing the selection is a dbt rebuild, no reload.
+- Tests (`dbt/models/**/*.yml`, `dbt/tests/`): unique/not-null keys, foreign keys between observations,
+  countries, indicators and files, ISO3 country-code format, year range, known units (warns), observations
+  trace to loaded files, loaded files reconcile with their raw rows.
+
+dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the run.
+
+## Dashboards (Metabase)
+
+```bash
+docker run -d -p 3000:3000 --name metabase metabase/metabase   # http://localhost:3000
+```
+
+Connect Metabase to the `geip` database as PostgreSQL (host `host.docker.internal`, port `5433`, user `postgres`,
+password `GEIP_DB_PASSWORD`) and build charts on the `marts` schema.
 
 ## Scheduled refreshes (Airflow, Docker Compose)
 
@@ -71,7 +86,36 @@ docker compose up -d --build         # geip-db, Airflow metadata DB, init, webse
 open http://localhost:8080           # Airflow UI; log in with AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD
 ```
 
-The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_worldbank` then `ingest_worldbank`.
-It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` or `{"force": true}` to backfill.
+The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_worldbank`, `ingest_worldbank`, then `dbt_build`.
+It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` (dbt builds a wider window) or `{"force": true}` (reload raw files) to backfill.
 The data lives in the `geip-db` container, published on `localhost:5433`:
 `psql -h localhost -p 5433 -U postgres geip`. Containers restart with Docker, so make sure Docker starts at login.
+
+## How the pipeline works
+
+Every Monday morning the system automatically updates itself. Airflow runs one job, named `geip_refresh`, made of three steps. Each step starts only when the one before it has finished without problems.
+
+```mermaid
+flowchart LR
+    A["1. Fetch<br/>Download the latest<br/>World Bank files"] --> B["2. Load<br/>Store the files in<br/>the database as-is"]
+    B --> C["3. Build and check<br/>Clean the data, build the<br/>report tables, run quality checks"]
+    C --> D[("Metabase<br/>dashboards")]
+```
+
+| Step | What happens | Why it matters |
+|---|---|---|
+| **1. Fetch** (`fetch_worldbank`) | Downloads the newest indicator files (GDP, population, inflation, unemployment) from the World Bank. | Gets us the latest published numbers. Files that haven't changed are skipped. |
+| **2. Load** (`ingest_worldbank`) | Copies the downloaded files into the database, untouched. | Keeps an exact record of what the World Bank sent us, so any number can be traced back to its source file. |
+| **3. Build and check** (`dbt_build`) | Cleans the raw data, builds the ready-to-chart tables that Metabase reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
+
+**What this means for dashboard users**
+
+- Dashboards show data as of the last successful Monday run. Nothing needs to be done to refresh them.
+- If the run fails, the job is flagged red in Airflow so someone can look into it. Tables built before the failure may already hold the new numbers, so a red run is a signal to check before relying on the dashboards.
+- It's safe to run the job again: re-running never duplicates data.
+
+**What to do if something looks wrong**
+
+1. Open Airflow at http://localhost:8080 and find `geip_refresh`.
+2. Green squares mean a step worked. A red square marks the step that failed. Click it, then **Logs**, to see why.
+3. After fixing the problem, click the red step and choose **Clear** to retry. You can also press the play button to run the whole job on demand.

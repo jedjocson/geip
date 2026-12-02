@@ -2,7 +2,7 @@
 #   docker compose build
 #   docker compose up airflow-init     # once: migrate metadata DB, create admin user
 #   docker compose up -d               # UI at http://localhost:8080
-# The GEIP data lives in the geip-db service (published on localhost:5433 for psql/dashboard).
+# The GEIP data lives in the geip-db service (published on localhost:5433 for psql/Metabase).
 
 x-airflow-common: &airflow-common
   # Only airflow-init has a build section; the others reuse this tag. Several
@@ -19,6 +19,12 @@ x-airflow-common: &airflow-common
     # Read by ingest.connect(). Points at the geip-db service below.
     DATABASE_URL: postgresql://postgres:${GEIP_DB_PASSWORD:?set GEIP_DB_PASSWORD in .env}@geip-db:5432/geip
     FRED_API_KEY: ${FRED_API_KEY:-}
+    # Read by dbt/profiles.yml. The repo is mounted read-write, so keep dbt's output out of it.
+    DBT_HOST: geip-db
+    DBT_PORT: "5432"
+    DBT_PASSWORD: ${GEIP_DB_PASSWORD}
+    DBT_TARGET_PATH: /tmp/dbt/target
+    DBT_LOG_PATH: /tmp/dbt/logs
   volumes:
     - ./dags:/opt/airflow/dags
     - airflow-logs:/opt/airflow/logs

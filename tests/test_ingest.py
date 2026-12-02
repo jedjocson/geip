@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ingest  # noqa: E402
+from dbt_runner import build  # noqa: E402
 
 DATA_FILE = "API_TEST.IND_DS2_en_csv_v2_1.csv"
 
@@ -76,45 +77,23 @@ def test_observations_are_long_and_drop_blanks(source):
     assert "ARM" not in set(obs.country_code)
 
 
-def test_metadata(source):
+def test_metadata_is_kept_as_in_the_files(source):
     countries = ingest.read_country_meta(source.country_meta).set_index("country_code")
-    assert countries.loc["WLD", "is_aggregate"]
-    assert not countries.loc["PHL", "is_aggregate"]
-    assert countries.loc["WLD", "region"] is None
+    assert countries.loc["PHL", "table_name"] == "Philippines"
+    assert countries.loc["PHL", "region"] == "East Asia & Pacific"
+    assert countries.loc["WLD", "region"] is None  # blank stays blank; dbt decides it is an aggregate
 
     ind = ingest.read_indicator_meta(source.indicator_meta).iloc[0]
-    assert ind.unit == "annual %"
+    assert ind.indicator_name == "Test indicator (annual %)"
     assert "two lines" in ind.source_note
-
-
-def test_units():
-    assert ingest.unit_for("SP.POP.TOTL", "Population, total") == "persons"
-    assert ingest.unit_for("X", "Something (constant 2015 US$)") == "constant 2015 US$"
-    assert ingest.unit_for("X", "No unit here") == "unknown"
-
-
-def test_validate_rejects_duplicates(tmp_path):
-    dup = DATA_CSV + '"Philippines","PHL","Test indicator (annual %)","TEST.IND","9","9","9",\n'
-    [src] = ingest.discover(write_fixture(tmp_path / "ds", dup))
-    with pytest.raises(ValueError, match="duplicate"):
-        ingest.parse(src)
-
-
-def test_select_filters_countries_and_years(source):
-    obs = ingest.read_observations(source.data)
-    sel = ingest.select(obs, ["PHL", "ARM"], 2020, 2021)
-    assert sel[["country_code", "year"]].values.tolist() == [["PHL", 2021]]
-
-
-def test_load_targets(tmp_path):
-    f = tmp_path / "countries"
-    f.write_text("# header\nphl  # Philippines\n\nARM\n")
-    assert ingest.load_targets(f) == ["PHL", "ARM"]
 
 
 # --------------------------------------------------------------------------- database
 
 DB_URL = os.environ.get("TEST_DATABASE_URL")
+
+
+SCHEMAS = "core, staging, dbt, raw"
 
 
 @pytest.fixture
@@ -124,98 +103,73 @@ def conn():
     import psycopg
 
     with psycopg.connect(DB_URL) as c:
-        c.execute("DROP SCHEMA IF EXISTS core CASCADE; DROP SCHEMA IF EXISTS raw CASCADE")
+        c.execute(f"DROP SCHEMA IF EXISTS {SCHEMAS} CASCADE")
         ingest.init_db(c)
         yield c
 
 
-def counts(conn):
-    return {
-        t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-        for t in ("raw.files", "raw.observations", "core.observation", "core.observation_history")
-    }
+RAW_TABLES = ("raw.files", "raw.observations", "raw.country_meta", "raw.indicator_meta")
 
 
-def dump(conn):
-    """Debug: print every row of every table counts() looks at (run pytest with -s)."""
-    for t in ("raw.files", "raw.observations", "core.observation", "core.observation_history"):
-        cur = conn.execute(f"SELECT * FROM {t}")
-        print(f"\n== {t} ==")
-        print(" | ".join(d.name for d in cur.description))
-        for row in cur.fetchall():
-            print(" | ".join(map(str, row)))
+def counts(conn, tables=RAW_TABLES):
+    return {t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables}
 
-
-def test_load_is_idempotent_and_keeps_revisions(conn, tmp_path):
-    [src] = ingest.discover(write_fixture(tmp_path / "v1"))
-    p = ingest.parse(src)
-    assert ingest.load(conn, p, ["PHL", "WLD"], 2019, 2021, force=False) == "loaded"
-    first = counts(conn)
-    assert first == {"raw.files": 1, "raw.observations": 5,
-                     "core.observation": 5, "core.observation_history": 0}
-
-    # Same file again: skipped, nothing changes.
-    assert ingest.load(conn, p, ["PHL", "WLD"], 2019, 2021, force=False) == "skipped"
-    assert counts(conn) == first
-
-    # A newer download revises one value.
-    [src2] = ingest.discover(write_fixture(tmp_path / "v2", DATA_CSV.replace('"1.5"', '"1.7"')))
-    ingest.load(conn, ingest.parse(src2), ["PHL", "WLD"], 2019, 2021, force=False)
-    after = counts(conn)
-    assert after["raw.files"] == 2
-    assert after["core.observation"] == 5
-    assert after["core.observation_history"] == 1
-    old, new = conn.execute(
-        "SELECT old_value, new_value FROM core.observation_history"
-    ).fetchone()
-    assert (old, new) == (1.5, 1.7)
-
-def test_incremental_load(conn, tmp_path):
-    NEW_DATA_CSV = '''﻿"Data Source","World Development Indicators",
-
-"Last Updated Date","2027-11-11",
-
-"Country Name","Country Code","Indicator Name","Indicator Code","2022"
-"Philippines","PHL","Test indicator (annual %)","TEST.IND","3.5",
-"Armenia","ARM","Test indicator (annual %)","TEST.IND","",
-"World","WLD","Test indicator (annual %)","TEST.IND","6",
-'''
-
-    [src] = ingest.discover(write_fixture(tmp_path / "v1", DATA_CSV))
-    p = ingest.parse(src)
-    assert ingest.load(conn, p, ["PHL", "WLD"], 2019, 2021, force=False) == "loaded"
-    first = counts(conn)
-    assert first == {"raw.files": 1, "raw.observations": 5,
-                     "core.observation": 5, "core.observation_history": 0}
-
-    # A newer download adds a new year.
-    [src2] = ingest.discover(write_fixture(tmp_path / "v2", NEW_DATA_CSV))
-    ingest.load(conn, ingest.parse(src2), ["PHL", "WLD"], 2021, 2022, force=False)
-    after = counts(conn)
-    assert after["raw.files"] == 2
-    assert after["core.observation"] == 7 # 5 old + 2 new (PHL and WLD)
-    assert after["core.observation_history"] == 0 # no revisions, just new rows
-    new_row = conn.execute(
-        "SELECT country_code, year, value FROM core.observation WHERE country_code='PHL' AND year=2022"
-    ).fetchone()
-    assert new_row == ("PHL", 2022, 3.5)
 
 def drop_schemas(conn):
-    conn.execute("DROP SCHEMA IF EXISTS core CASCADE; DROP SCHEMA IF EXISTS raw CASCADE")
+    conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMAS} CASCADE")
     conn.commit()
+
+
+def load_fixture(conn, root, data=DATA_CSV):
+    [src] = ingest.discover(write_fixture(root, data))
+    return ingest.load(conn, ingest.parse(src))
+
+
+def test_load_is_idempotent(conn, tmp_path):
+    [src] = ingest.discover(write_fixture(tmp_path / "v1"))
+    p = ingest.parse(src)
+    assert ingest.load(conn, p) == "loaded"
+    first = counts(conn)
+    assert first == {"raw.files": 1, "raw.observations": 5, "raw.country_meta": 3, "raw.indicator_meta": 1}
+
+    # Same file again: skipped, nothing changes.
+    assert ingest.load(conn, p) == "skipped"
+    assert counts(conn) == first
+
+    # --force reloads it in place instead of duplicating rows.
+    assert ingest.load(conn, p, force=True) == "loaded"
+    assert counts(conn) == first
+    assert conn.execute("SELECT status, rows_parsed, rows_loaded FROM raw.files").fetchone() == ("loaded", 5, 5)
+
+
+def test_new_download_is_a_new_file_and_keeps_the_old_rows(conn, tmp_path):
+    assert load_fixture(conn, tmp_path / "v1") == "loaded"
+    assert load_fixture(conn, tmp_path / "v2", DATA_CSV.replace('"1.5"', '"1.7"')) == "loaded"
+    c = counts(conn)
+    assert (c["raw.files"], c["raw.observations"]) == (2, 10)
+
+
+def test_failed_load_is_recorded_and_rolled_back(conn, tmp_path, monkeypatch):
+    [src] = ingest.discover(write_fixture(tmp_path / "v1"))
+    p = ingest.parse(src)
+    monkeypatch.setattr(ingest, "_copy_meta", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        ingest.load(conn, p)
+    assert counts(conn)["raw.observations"] == 0
+    assert conn.execute("SELECT status, error FROM raw.files").fetchone() == ("failed", "RuntimeError: boom")
 
 
 def test_ensure_schema_creates_missing_tables(conn):
     drop_schemas(conn)
-    assert len(ingest.missing_tables(conn)) == 6
+    assert len(ingest.missing_tables(conn)) == 4
     ingest.ensure_schema(conn)
     assert ingest.missing_tables(conn) == []
 
     # A single missing table is recreated without touching the others' data.
     conn.execute("INSERT INTO raw.files (source, path, sha256) VALUES ('t', 'p', repeat('a', 64))")
-    conn.execute("DROP TABLE core.observation_history")
+    conn.execute("DROP TABLE raw.indicator_meta")
     conn.commit()
-    assert ingest.missing_tables(conn) == ["core.observation_history"]
+    assert ingest.missing_tables(conn) == ["raw.indicator_meta"]
     ingest.ensure_schema(conn)
     assert ingest.missing_tables(conn) == []
     assert conn.execute("SELECT count(*) FROM raw.files").fetchone()[0] == 1
@@ -224,11 +178,9 @@ def test_ensure_schema_creates_missing_tables(conn):
 def test_main_creates_schema_without_init_db(conn, tmp_path, monkeypatch):
     drop_schemas(conn)
     monkeypatch.setenv("DATABASE_URL", DB_URL)
-    countries = tmp_path / "countries"
-    countries.write_text("PHL\nWLD\n")
     sources = write_fixture(tmp_path / "ds")
-    assert ingest.main(["--no-fetch", "--sources", str(sources), "--countries", str(countries)]) == 0
-    assert counts(conn)["core.observation"] == 5
+    assert ingest.main(["--no-fetch", "--sources", str(sources)]) == 0
+    assert counts(conn)["raw.observations"] == 5
 
 
 @pytest.mark.parametrize("argv, fetched", [([], True), (["--no-fetch"], False)])
@@ -246,9 +198,7 @@ def test_main_fetches_before_ingesting(tmp_path, monkeypatch, argv, fetched):
     sources = tmp_path / "ds"
     if not fetched:
         write_fixture(sources)
-    countries = tmp_path / "countries"
-    countries.write_text("PHL\n")
-    assert ingest.main([*argv, "--dry-run", "--sources", str(sources), "--countries", str(countries)]) == 0
+    assert ingest.main([*argv, "--dry-run", "--sources", str(sources)]) == 0
     assert calls == ([sources] if fetched else [])
 
 
@@ -257,35 +207,63 @@ def test_main_uses_existing_files_when_fetch_fails(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fetch, "fetch_all", lambda sources: 4)
     sources = write_fixture(tmp_path / "ds")
-    countries = tmp_path / "countries"
-    countries.write_text("PHL\n")
-    assert ingest.main(["--dry-run", "--sources", str(sources), "--countries", str(countries)]) == 0
+    assert ingest.main(["--dry-run", "--sources", str(sources)]) == 0
 
 
-def test_all_countries_excludes_aggregates(source):
-    assert ingest.all_countries([ingest.parse(source)]) == ["ARM", "PHL"]
+# --------------------------------------------------------------------------- ingest + dbt
 
 
-def test_main_defaults_to_all_countries(tmp_path, caplog):
-    sources = write_fixture(tmp_path / "ds")
-    caplog.set_level("INFO")
-    assert ingest.main(["--no-fetch", "--dry-run", "--sources", str(sources)]) == 0
-    assert "loading all 2 countries" in caplog.text
-    assert "2 target countries" in caplog.text
+def core(conn, sql):
+    return conn.execute(sql).fetchall()
 
 
-def test_widening_countries_reloads_an_already_loaded_file(conn, tmp_path):
-    [src] = ingest.discover(write_fixture(tmp_path / "ds"))
-    p = ingest.parse(src)
-    assert ingest.load(conn, p, ["WLD"], 2019, 2021, force=False) == "loaded"
-    assert counts(conn)["core.observation"] == 3
+def test_dbt_builds_core_from_raw(conn, tmp_path):
+    load_fixture(conn, tmp_path / "v1")
+    build(conn, DB_URL)  # models and every dbt test
 
-    # Same file, more countries: must load the new rows rather than skip.
-    assert ingest.load(conn, p, ["WLD", "PHL"], 2019, 2021, force=False) == "loaded"
-    after = counts(conn)
-    assert (after["raw.files"], after["core.observation"], after["core.observation_history"]) == (1, 5, 0)
+    # Default selection: every non-aggregate country (World is excluded), last 10 years.
+    assert core(conn, "SELECT country_code, year, value FROM core.observation ORDER BY 1, 2") == [
+        ("PHL", 2019, 1.5), ("PHL", 2021, 2.5)]
+    assert core(conn, "SELECT country_code, is_aggregate FROM core.country ORDER BY 1") == [
+        ("ARM", False), ("PHL", False), ("WLD", True)]
+    assert core(conn, "SELECT unit, frequency FROM core.indicator") == [("annual %", "annual")]
 
-    # Now everything asked for is there: skip.
-    assert ingest.load(conn, p, ["WLD", "PHL"], 2019, 2021, force=False) == "skipped"
-    # Narrowing is a subset of what's loaded: also skip.
-    assert ingest.load(conn, p, ["PHL"], 2021, 2021, force=False) == "skipped"
+
+def test_dbt_selection_vars(conn, tmp_path):
+    load_fixture(conn, tmp_path / "v1")
+    q = "SELECT country_code, year FROM core.observation ORDER BY 1, 2"
+
+    build(conn, DB_URL, vars={"countries": ["WLD"]})
+    assert core(conn, q) == [("WLD", 2019), ("WLD", 2020), ("WLD", 2021)]
+
+    build(conn, DB_URL, vars={"countries": ["WLD", "PHL"], "start_year": 2020, "end_year": 2021})
+    assert core(conn, q) == [("PHL", 2021), ("WLD", 2020), ("WLD", 2021)]
+
+
+def test_dbt_keeps_revisions_and_current_value(conn, tmp_path):
+    load_fixture(conn, tmp_path / "v1")
+    load_fixture(conn, tmp_path / "v2", DATA_CSV.replace('"1.5"', '"1.7"').replace("2026-11-11", "2026-12-01"))
+    build(conn, DB_URL)
+
+    assert core(conn, "SELECT value FROM core.observation WHERE country_code = 'PHL' AND year = 2019") == [(1.7,)]
+    assert core(conn, "SELECT old_value, new_value FROM core.observation_history") == [(1.5, 1.7)]
+    assert core(conn, "SELECT count(*) FROM core.observation") == [(2,)]  # no duplicate for the revised key
+
+
+def test_dbt_incremental_download_adds_rows(conn, tmp_path):
+    new = '''﻿"Data Source","World Development Indicators",
+
+"Last Updated Date","2027-11-11",
+
+"Country Name","Country Code","Indicator Name","Indicator Code","2022"
+"Philippines","PHL","Test indicator (annual %)","TEST.IND","3.5",
+"Armenia","ARM","Test indicator (annual %)","TEST.IND","",
+"World","WLD","Test indicator (annual %)","TEST.IND","6",
+'''
+    load_fixture(conn, tmp_path / "v1")
+    load_fixture(conn, tmp_path / "v2", new)
+    build(conn, DB_URL, vars={"countries": ["PHL", "WLD"]})
+
+    assert core(conn, "SELECT count(*) FROM core.observation") == [(7,)]  # 5 old + PHL and WLD for 2022
+    assert core(conn, "SELECT value FROM core.observation WHERE country_code = 'PHL' AND year = 2022") == [(3.5,)]
+    assert core(conn, "SELECT count(*) FROM core.observation_history") == [(0,)]  # new rows, no revisions
