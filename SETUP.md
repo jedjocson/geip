@@ -44,9 +44,9 @@ Open `.env` in an editor and replace each `<...>` value:
 | `AIRFLOW_FERNET_KEY` | The output of `openssl rand -base64 32 \| tr '+/' '-_'` |
 | `AIRFLOW_SECRET_KEY` | The output of `openssl rand -hex 32` |
 | `AIRFLOW_ADMIN_PASSWORD` | A password you choose for logging in to Airflow. The username is `AIRFLOW_ADMIN_USER` (`admin`). |
+| `WTO_API_KEY` | Your WTO API key. Sign up at https://apiportal.wto.org, subscribe to the Timeseries API, and copy the primary key from https://apiportal.wto.org/profile. Required: without it the refresh fails at its first step. |
 
 Leave `DATABASE_URL` and `TEST_DATABASE_URL` as they are; they pick up `GEIP_DB_PASSWORD` automatically.
-`FRED_API_KEY` is optional and not used yet; leave it blank.
 
 `.env` is ignored by git, so your passwords stay on your machine.
 
@@ -78,8 +78,8 @@ All containers restart automatically whenever Docker starts, so you only need th
 2. Find the `geip_refresh` job. It starts **paused**: click the toggle on the left to unpause it. From now
    on it runs by itself every Monday at 06:00 UTC.
 3. Don't wait for Monday: click the **▶ (Trigger DAG)** button on the right to run it now.
-4. Click `geip_refresh` to watch it. After a few minutes the three steps (`fetch_worldbank`,
-   `ingest_worldbank`, `dbt_build`) should all be green. A red step means something failed. See
+4. Click `geip_refresh` to watch it. After a few minutes the three steps (`fetch_wto`, `ingest_wto`,
+   `dbt_build`) should all be green. A red step means something failed. See
    [What to do if something looks wrong](README.md#how-the-pipeline-works).
 
 The data is now in the `geip` database. To look at it directly (asks for `GEIP_DB_PASSWORD`; needs `psql`,
@@ -127,7 +127,7 @@ python3.12 -m venv .venv
 
 ### Run the steps by hand
 
-`ingest.py` and the tests read `.env` themselves. dbt doesn't, so load `.env` into your terminal first (once
+The Python scripts and the tests read `.env` themselves. dbt doesn't, so load `.env` into your terminal first (once
 per terminal window):
 
 ```bash
@@ -137,17 +137,17 @@ set -a; . ./.env; set +a
 Then:
 
 ```bash
-.venv/bin/python fetch.py                     # only download the latest CSVs into datasources/
-.venv/bin/python ingest.py --dry-run          # download and parse, don't touch the database
-.venv/bin/python ingest.py                    # download, create raw tables if missing, load them
-.venv/bin/python ingest.py --no-fetch         # load the files already in datasources/ (offline)
-.venv/bin/python ingest.py --force            # reload files that were already loaded
+.venv/bin/python fetch_wto.py                 # only download the latest data into datasources/wto/
+.venv/bin/python ingest_wto.py --dry-run      # download and parse, don't touch the database
+.venv/bin/python ingest_wto.py                # download, create raw tables if missing, load
+.venv/bin/python ingest_wto.py --no-fetch     # load the file already in datasources/wto/ (offline)
+.venv/bin/python ingest_wto.py --force        # reload a download that was already loaded
 .venv/bin/dbt build --project-dir dbt --profiles-dir dbt     # build the tables and run the quality checks
-.venv/bin/dbt build --project-dir dbt --profiles-dir dbt --vars '{countries: [PHL, USA], start_year: 2000}'
+.venv/bin/dbt build --project-dir dbt --profiles-dir dbt --vars '{countries: [IRL, USA], start_year: 2005}'
 ```
 
 Rerunning any of these is safe: unchanged downloads are skipped and nothing is loaded twice. See the README
-for what [ingest](README.md#ingestion-world-bank-csvs) and
+for what [ingest](README.md#ingestion-wto-api) and
 [dbt](README.md#transformations-and-tests-dbt) build.
 
 ### Run the tests
@@ -181,10 +181,14 @@ Usually a `<...>` placeholder is still in `.env`, or a value is missing (the err
 `set AIRFLOW_FERNET_KEY in .env`). See the details with `docker compose logs airflow-init`, fix `.env`, then run
 `docker compose up -d` again.
 
+**`fetch_wto` fails with `WTO_API_KEY is not set`**
+Add your key to `.env` (part 2), then run `docker compose up -d` so Airflow picks it up, and clear the failed
+step. A `401` error instead means the key is wrong or not subscribed to the Timeseries API.
+
 **`geip_refresh` never runs**
 It's still paused. Unpause it with the toggle next to its name in Airflow (part 4).
 
-**dbt or `ingest.py`: `password authentication failed for user "postgres"`**
+**dbt or `ingest_wto.py`: `password authentication failed for user "postgres"`**
 - For dbt: you haven't run `set -a; . ./.env; set +a` in this terminal window.
 - If you changed `GEIP_DB_PASSWORD` after the first `docker compose up`, the database still has the old one:
   Postgres only reads the password when the database is first created. Put the old password back, or change it

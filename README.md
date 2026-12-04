@@ -5,54 +5,89 @@ Project brief  •  Beginner-friendly  •  Zero additional infrastructure budge
 > **Getting started:** see [SETUP.md](SETUP.md) to install and run everything locally (Docker, Airflow, Metabase)
 > and for the development commands.
 
+## The question
+
+The dashboard exists to answer one question for our startup:
+
+> **Which countries should we target for client acquisition?**
+
+It answers it with WTO data on imports of telecommunications, computer and information services (ICT
+services): how much each country buys of these services from abroad, every year since 2005. A country that
+already imports a lot of ICT services has buyers used to purchasing them from foreign providers. A country
+whose imports are growing fast is a market that is opening up. The dashboard should make both visible:
+
+- **Market size:** each country's latest ICT services imports, in US$ (`marts.mart_indicator_latest`).
+- **Momentum:** year-over-year change and the trend over the last 10 years
+  (`marts.mart_indicator_by_country_year`, `marts.mart_country_year_wide`).
+- **Freshness:** how many years behind each country's latest figure is (`years_behind`), so a ranking isn't
+  built on stale numbers.
+
+What the data doesn't say: imports measure cross-border purchases only, not a country's whole ICT market, and
+they say nothing about competition, regulation or how easy a market is to sell into. Treat the ranking as a
+shortlist to investigate, not a decision.
+
 ## Objective
-Build an automated data platform that collects, standardizes and analyzes economic indicators across countries. Focus on foundational data engineering skills and a reproducible pipeline rather than a complex frontend.
+Build an automated data platform that collects, standardizes and analyzes WTO trade-in-services data across
+countries, to answer the question above. Focus on foundational data engineering skills and a reproducible
+pipeline rather than a complex frontend.
 
-## Public data sources
-- World Bank Open Data / API — data.worldbank.org (GDP, inflation, unemployment and population).
-- FRED — fred.stlouisfed.org (additional economic series; free API key may be required).
-- IMF Data — data.imf.org (optional additional source).
+## Public data source
+- WTO Timeseries API — apiportal.wto.org (free API key required). Indicator `BAT_BV_M`, the Balanced Trade in
+  Services dataset (BaTiS): services imports, balanced values, in million US$.
 
-## Features to implement
-- Automated ingestion: fetch historical data from the World Bank first, then integrate FRED. Preserve raw responses and ingestion timestamps.
-- Data cleaning and modeling: standardize country codes, indicator IDs, units and reporting periods; handle missing values and duplicates. Build country, indicator and observation tables.
-- Incremental updates: schedule refreshes, support historical backfills and retain previous values when sources revise observations.
-- Data quality: validate keys, units and date ranges; reconcile record counts, log failures and make reruns idempotent.
-- Analytics: compare countries and economic trends through a dashboard with filters for country, indicator and period. Clearly distinguish units and reporting frequencies.
+## Features
+- Automated ingestion: fetch from the WTO API on a schedule. Preserve raw responses and ingestion timestamps.
+- Data cleaning and modeling: standardize country codes (WTO numeric codes to ISO3), indicator IDs, units and
+  reporting periods; handle missing values and duplicates. Build country, indicator and observation tables.
+- Incremental updates: schedule refreshes, support historical backfills and retain previous values when the
+  WTO revises observations.
+- Data quality: validate keys, units and date ranges; reconcile record counts, log failures and make reruns
+  idempotent.
+- Analytics: compare countries through a dashboard with filters for country and period, aimed at the
+  client-acquisition question. Clearly show units and reporting frequencies.
 
-## Suggested technology stack
-Python (requests, Pandas) · PostgreSQL · dbt Core · Apache Airflow · Metabase OSS · pytest · Docker Compose or Podman. Start with Python and PostgreSQL before introducing orchestration and transformation tools.
+## Technology stack
+Python (requests) · PostgreSQL · dbt Core · Apache Airflow · Metabase OSS · pytest · Docker Compose.
+Constraint: public data and free, locally runnable tools; no paid cloud services.
 
-## Expected deliverables
-- Working ingestion and transformation pipelines, SQL data models and automated quality tests.
-- Dashboard covering GDP, inflation, unemployment and population; README with local setup, architecture and pipeline execution instructions.
-- Initial scope: 10 countries, four indicators and 10 years of available data; expand after the pipeline is reliable. Optional: IMF integration and anomaly detection.
-Constraint: use public data and free, locally runnable tools; no paid cloud services required.
+## Scope
+- Ireland, Italy, Norway, Poland, Sweden, Switzerland, the UK and the US.
+- One indicator: ICT services imports from the world (`WTO.BAT_BV_M.SI`), 2005 onwards.
+- Expand to more countries or service categories once the pipeline is reliable: both are query parameters in
+  `fetch_wto.py`.
 
-## Ingestion (World Bank CSVs)
+## Ingestion (WTO API)
 
 Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
 
-`ingest.py` only loads the raw schema, as the files give it: `raw.files` (one row per file, sha256, source date,
-status), `raw.observations` (every value as parsed, one row per country/indicator/year per file),
-`raw.country_meta` and `raw.indicator_meta`. Each `datasources/<folder>/` holds one World Bank download
-(`API_*.csv` + its two `Metadata_*` files); the folder name doesn't matter. Each run first re-downloads these
-(see `fetch.py`); if a download fails, the existing files are used. Everything else is built by dbt.
+`fetch_wto.py` calls the WTO Timeseries API for indicator `BAT_BV_M` (BaTiS balanced services imports),
+service category `SI` (telecommunications, computer and information services), partner World, for the eight
+countries above, all years. It needs `WTO_API_KEY` and saves the JSON response unchanged to
+`datasources/wto/BAT_BV_M.json`; a failed download keeps the previous file.
+
+`ingest_wto.py` loads every row and field of that JSON into `raw.wto_observations`, with one `raw.files` row
+(source `wto`) per distinct download. The download has no publish date, so its sha256 is taken over the parsed
+rows: a response that only differs in formatting is skipped, and revisions follow load order. Each run fetches
+first unless `--no-fetch`. Everything else is built by dbt.
 
 ## Transformations and tests (dbt)
 
 Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
 
-- `staging.*`: loaded files, every version of every value, countries and indicators (latest file wins).
-  The `indicator_units` seed gives the units; otherwise the text in parentheses in the indicator name is used.
+- `staging.*`: loaded downloads, every version of every value, countries and indicators. WTO's numeric economy
+  codes are mapped to ISO3 with the `wto_country_codes` seed (from the API's `/reporters` list), only partner
+  World is kept, values are converted from million US$ to US$, and the indicator is named `WTO.BAT_BV_M.SI`.
+  The `indicator_units` seed gives the unit.
 - `core.*`: `country`, `indicator`, `observation` (current value for the selected countries and years) and
-  `observation_history` (previous values when a newer file revises a number).
-- Selection vars (`dbt/dbt_project.yml`): `countries` (default: every country; aggregates such as World,
-  regions and income groups are skipped), `start_year`, `end_year`, `years` (window size, default 10; the
-  window ends at the latest year in the data). Widening or narrowing the selection is a dbt rebuild, no reload.
+  `observation_history` (previous values when a newer download revises a number).
+- `marts.*`: the ready-to-chart tables Metabase reads (see [The question](#the-question)).
+- Selection vars (`dbt/dbt_project.yml`): `countries` (default: every country in the data), `start_year`,
+  `end_year`, `years` (window size, default 10; the window ends at the latest year in the data). Widening or
+  narrowing the selection is a dbt rebuild, no reload.
 - Tests (`dbt/models/**/*.yml`, `dbt/tests/`): unique/not-null keys, foreign keys between observations,
   countries, indicators and files, ISO3 country-code format, year range, known units (warns), observations
-  trace to loaded files, loaded files reconcile with their raw rows.
+  trace to loaded downloads, loaded downloads reconcile with their raw rows, values between 0 and US$1
+  trillion, every WTO economy maps to ISO3, WTO units are million US$.
 
 dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the run.
 
@@ -66,8 +101,8 @@ Metabase (http://localhost:3000) reads the `marts` schema of the `geip` database
 `docker compose up -d --build` starts `geip-db`, Airflow's metadata DB, `airflow-init`, the webserver
 (http://localhost:8080) and the scheduler. Setup: [SETUP.md, parts 2–4](SETUP.md#2-configure).
 
-The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_worldbank`, `ingest_worldbank`, then `dbt_build`.
-It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2000}` (dbt builds a wider window) or `{"force": true}` (reload raw files) to backfill.
+The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_wto`, `ingest_wto`, then `dbt_build`.
+It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2005}` (dbt builds a wider window) or `{"force": true}` (reload raw downloads) to backfill.
 The data lives in the `geip-db` container, published on `localhost:5433`:
 `psql -h localhost -p 5433 -U postgres geip`. Containers restart with Docker, so make sure Docker starts at login.
 
@@ -77,20 +112,21 @@ Every Monday morning the system automatically updates itself. Airflow runs one j
 
 ```mermaid
 flowchart LR
-    A["1. Fetch<br/>Download the latest<br/>World Bank files"] --> B["2. Load<br/>Store the files in<br/>the database as-is"]
+    A["1. Fetch<br/>Download the latest<br/>WTO data"] --> B["2. Load<br/>Store the download in<br/>the database as-is"]
     B --> C["3. Build and check<br/>Clean the data, build the<br/>report tables, run quality checks"]
     C --> D[("Metabase<br/>dashboards")]
 ```
 
 | Step | What happens | Why it matters |
 |---|---|---|
-| **1. Fetch** (`fetch_worldbank`) | Downloads the newest indicator files (GDP, population, inflation, unemployment) from the World Bank. | Gets us the latest published numbers. Files that haven't changed are skipped. |
-| **2. Load** (`ingest_worldbank`) | Copies the downloaded files into the database, untouched. | Keeps an exact record of what the World Bank sent us, so any number can be traced back to its source file. |
+| **1. Fetch** (`fetch_wto`) | Downloads the newest ICT services imports figures from the WTO. | Gets us the latest published numbers. |
+| **2. Load** (`ingest_wto`) | Copies the download into the database, untouched. Downloads whose data hasn't changed are skipped. | Keeps an exact record of what the WTO sent us, so any number can be traced back to its source download. |
 | **3. Build and check** (`dbt_build`) | Cleans the raw data, builds the ready-to-chart tables that Metabase reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
 
 **What this means for dashboard users**
 
 - Dashboards show data as of the last successful Monday run. Nothing needs to be done to refresh them.
+- The WTO has no fixed release schedule for this dataset, so most weeks nothing changes.
 - If the run fails, the job is flagged red in Airflow so someone can look into it. Tables built before the failure may already hold the new numbers, so a red run is a signal to check before relying on the dashboards.
 - It's safe to run the job again: re-running never duplicates data.
 
