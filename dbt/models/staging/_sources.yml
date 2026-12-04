@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: raw
     schema: raw
-    description: Loaded by ingest.py exactly as parsed from the World Bank files.
+    description: Loaded by ingest_wto.py exactly as parsed from the WTO Timeseries API.
     tables:
       - name: files
         columns:
@@ -14,6 +14,4 @@ sources:
           - name: status
             data_tests:
               - accepted_values: {arguments: {values: [pending, loaded, failed]}}
-      - name: observations
-      - name: country_meta
-      - name: indicator_meta
+      - name: wto_observations

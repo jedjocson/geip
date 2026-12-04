@@ -1,4 +1,4 @@
-# Connects to the same DB as ingest.py.
+# Connects to the same DB as ingest_wto.py.
 # Local:   set -a; . ./.env; set +a   (defaults: localhost:5433, password from GEIP_DB_PASSWORD)
 # Airflow: the compose file sets DBT_HOST=geip-db DBT_PORT=5432 DBT_PASSWORD.
 geip:

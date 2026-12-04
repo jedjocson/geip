@@ -7,8 +7,6 @@ models:
         data_tests: [unique, not_null]
       - name: country_name
         data_tests: [not_null]
-      - name: is_aggregate
-        data_tests: [not_null]
 
   - name: indicator
     columns:

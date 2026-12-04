@@ -1,7 +1,6 @@
 version: 2
 
-# Wide tables for Metabase. Aggregates (World, regions) are excluded by core.observation
-# unless the `countries` var is set; is_aggregate is carried so they can be filtered.
+# Tables for Metabase. Countries only: WTO groupings (World, EU, ...) have no ISO3 code.
 
 models:
   - name: mart_indicator_by_country_year
@@ -13,20 +12,13 @@ models:
       - name: country_name
         description: Country name.
         data_tests: [not_null]
-      - name: region
-        description: World Bank region; NULL for aggregates.
-      - name: income_group
-        description: World Bank income group.
-      - name: is_aggregate
-        description: True for World Bank aggregates such as World or income groups.
-        data_tests: [not_null]
       - name: indicator_code
-        description: World Bank indicator code.
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.
       - name: unit
-        description: Unit of the value, e.g. current US$ or annual %.
+        description: Unit of the value, e.g. current US$.
       - name: frequency
         description: Reporting frequency (annual, quarterly, monthly).
       - name: year
@@ -38,12 +30,12 @@ models:
       - name: yoy_change
         description: Value minus the previous year's value; NULL if there is no row for year - 1.
       - name: yoy_pct_change
-        description: yoy_change divided by the previous value (fraction, 0.05 = 5%); NULL if no prior year or prior value is 0. Not meaningful for percent-unit indicators.
+        description: yoy_change divided by the previous value (fraction, 0.05 = 5%); NULL if no prior year or prior value is 0.
       - name: updated_at
-        description: When the underlying file was ingested.
+        description: When the underlying download was ingested.
 
   - name: mart_country_year_wide
-    description: One row per country and year with one column per indicator, plus GDP per capita.
+    description: One row per country and year with one column per indicator.
     columns:
       - name: country_code
         description: ISO3 country code.
@@ -51,26 +43,11 @@ models:
       - name: country_name
         description: Country name.
         data_tests: [not_null]
-      - name: region
-        description: World Bank region; NULL for aggregates.
-      - name: income_group
-        description: World Bank income group.
-      - name: is_aggregate
-        description: True for World Bank aggregates.
-        data_tests: [not_null]
       - name: year
         description: Calendar year.
         data_tests: [not_null]
-      - name: gdp_usd
-        description: GDP in current US$.
-      - name: population
-        description: Total population (persons).
-      - name: gdp_per_capita
-        description: gdp_usd / population, current US$ per person; NULL if either is missing.
-      - name: inflation_pct
-        description: Consumer price inflation, annual %.
-      - name: unemployment_pct
-        description: Unemployment, % of total labor force (modeled ILO estimate).
+      - name: ict_services_imports_usd
+        description: Imports of telecommunications, computer and information services from the world, current US$ (WTO BaTiS balanced values).
 
   - name: mart_indicator_latest
     description: One row per country and indicator at that series' own latest year.
@@ -80,14 +57,8 @@ models:
         data_tests: [not_null]
       - name: country_name
         description: Country name.
-      - name: region
-        description: World Bank region; NULL for aggregates.
-      - name: income_group
-        description: World Bank income group.
-      - name: is_aggregate
-        description: True for World Bank aggregates.
       - name: indicator_code
-        description: World Bank indicator code.
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.
@@ -108,4 +79,4 @@ models:
       - name: years_behind
         description: Newest year in the data minus this row's year; 0 means current.
       - name: updated_at
-        description: When the underlying file was ingested.
+        description: When the underlying download was ingested.

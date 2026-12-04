@@ -3,9 +3,6 @@
 select
     o.country_code,
     c.country_name,
-    c.region,
-    c.income_group,
-    c.is_aggregate,
     o.indicator_code,
     i.indicator_name,
     i.unit,

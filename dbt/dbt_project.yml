@@ -24,11 +24,15 @@ models:
 seeds:
   geip:
     +schema: staging
+    wto_country_codes:
+      # From the WTO API's /timeseries/v1/reporters (entries with an ISO3 code). Text, so
+      # leading zeros such as 004 survive.
+      +column_types: {wto_code: text, country_code: text, wto_name: text}
 
 # Which observations reach core.observation. Override per run, e.g.
 #   dbt build --vars '{countries: [PHL, USA], start_year: 2000}'
 vars:
-  countries: []    # ISO3 codes; empty = every country (aggregates such as World are excluded)
+  countries: []    # ISO3 codes; empty = every country in the WTO data
   start_year: null # default: end_year - years + 1
   end_year: null   # default: latest year in the raw data
   years: 10        # window size when start_year is not given

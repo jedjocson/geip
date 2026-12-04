@@ -1,11 +1,9 @@
--- One row per country, from the newest file that lists it.
-select distinct on (m.country_code)
-    m.country_code,
-    trim(m.table_name) as country_name,
-    nullif(trim(m.region), '') as region,
-    nullif(trim(m.income_group), '') as income_group,
-    -- World Bank aggregates (World, regions, income groups) have no region.
-    nullif(trim(m.region), '') is null as is_aggregate
-from {{ source('raw', 'country_meta') }} m
+-- One row per economy that reports in a loaded WTO download, with its ISO3 code and name
+-- from the wto_country_codes seed. WTO groupings (World, EU, ...) have no ISO3 code and are
+-- not in the seed, so only countries appear here.
+select distinct
+    c.country_code,
+    c.wto_name as country_name
+from {{ source('raw', 'wto_observations') }} o
 join {{ ref('stg_files') }} f using (file_id)
-order by m.country_code, f.source_updated desc nulls last, m.file_id desc
+join {{ ref('wto_country_codes') }} c on c.wto_code = o.reporting_economy_code

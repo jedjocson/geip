@@ -1,0 +1,228 @@
+wto_code,country_code,wto_name
+004,AFG,Afghanistan
+008,ALB,Albania
+012,DZA,Algeria
+016,ASM,American Samoa
+020,AND,Andorra
+024,AGO,Angola
+028,ATG,Antigua and Barbuda
+031,AZE,Azerbaijan
+032,ARG,Argentina
+036,AUS,Australia
+040,AUT,Austria
+044,BHS,Bahamas
+048,BHR,"Bahrain, Kingdom of"
+050,BGD,Bangladesh
+051,ARM,Armenia
+052,BRB,Barbados
+056,BEL,Belgium
+058,BLX,Belgium-Luxembourg
+060,BMU,Bermuda
+064,BTN,Bhutan
+068,BOL,"Bolivia, Plurinational State of"
+070,BIH,Bosnia and Herzegovina
+072,BWA,Botswana
+076,BRA,Brazil
+084,BLZ,Belize
+090,SLB,Solomon Islands
+092,VGB,"Virgin Islands, British"
+096,BRN,Brunei Darussalam
+100,BGR,Bulgaria
+104,MMR,Myanmar
+108,BDI,Burundi
+112,BLR,Belarus
+116,KHM,Cambodia
+120,CMR,Cameroon
+124,CAN,Canada
+132,CPV,Cabo Verde
+136,CYM,Cayman Islands
+140,CAF,Central African Republic
+144,LKA,Sri Lanka
+148,TCD,Chad
+152,CHL,Chile
+156,CHN,China
+158,CHT,Chinese Taipei
+170,COL,Colombia
+174,COM,Comoros
+175,MYT,Mayotte
+178,COG,Congo
+180,COD,Democratic Republic of the Congo
+184,COK,Cook Islands
+188,CRI,Costa Rica
+191,HRV,Croatia
+192,CUB,Cuba
+196,CYP,Cyprus
+203,CZE,Czech Republic
+204,BEN,Benin
+208,DNK,Denmark
+212,DMA,Dominica
+214,DOM,Dominican Republic
+218,ECU,Ecuador
+222,SLV,El Salvador
+226,GNQ,Equatorial Guinea
+231,ETH,Ethiopia
+232,ERI,Eritrea
+233,EST,Estonia
+234,FRO,Faroe Islands
+242,FJI,Fiji
+246,FIN,Finland
+250,FRA,France
+258,PYF,French Polynesia
+260,ATF,French Southern Territories
+262,DJI,Djibouti
+266,GAB,Gabon
+268,GEO,Georgia
+270,GMB,The Gambia
+275,PSE,Palestine
+276,DEU,Germany
+278,DDR,German Democratic Republic
+288,GHA,Ghana
+292,GIB,Gibraltar
+296,KIR,Kiribati
+300,GRC,Greece
+304,GRL,Greenland
+308,GRD,Grenada
+316,GUM,Guam
+320,GTM,Guatemala
+324,GIN,Guinea
+328,GUY,Guyana
+332,HTI,Haiti
+340,HND,Honduras
+344,HKG,"Hong Kong, China"
+348,HUN,Hungary
+352,ISL,Iceland
+356,IND,India
+360,IDN,Indonesia
+364,IRN,Iran
+368,IRQ,Iraq
+372,IRL,Ireland
+376,ISR,Israel
+380,ITA,Italy
+384,CIV,Côte d'Ivoire
+388,JAM,Jamaica
+392,JPN,Japan
+398,KAZ,Kazakhstan
+400,JOR,Jordan
+404,KEN,Kenya
+408,PRK,"Korea, Democratic People's Republic of"
+410,KOR,"Korea, Republic of"
+414,KWT,"Kuwait, the State of"
+417,KGZ,Kyrgyz Republic
+418,LAO,Lao People's Democratic Republic
+422,LBN,Lebanese Republic
+426,LSO,Lesotho
+428,LVA,Latvia
+430,LBR,Liberia
+434,LBY,Libya
+440,LTU,Lithuania
+442,LUX,Luxembourg
+446,MAC,"Macao, China"
+450,MDG,Madagascar
+454,MWI,Malawi
+458,MYS,Malaysia
+462,MDV,Maldives
+466,MLI,Mali
+470,MLT,Malta
+478,MRT,Mauritania
+480,MUS,Mauritius
+484,MEX,Mexico
+496,MNG,Mongolia
+498,MDA,"Moldova, Republic of"
+500,MSR,Montserrat
+504,MAR,Morocco
+508,MOZ,Mozambique
+512,OMN,Oman
+516,NAM,Namibia
+520,NRU,Nauru
+524,NPL,Nepal
+528,NLD,Netherlands
+530,ANT,Netherlands Antilles
+531,CUW,Curaçao
+533,ABW,"Netherlands, Kingdom of, with respect to Aruba"
+534,SXM,Sint Maarten
+540,NCL,New Caledonia
+548,VUT,Vanuatu
+554,NZL,New Zealand
+558,NIC,Nicaragua
+562,NER,Niger
+566,NGA,Nigeria
+570,NIU,Niue
+578,NOR,Norway
+580,MNP,Northern Mariana Islands
+583,FSM,"Micronesia, Federated States of"
+584,MHL,Marshall Islands
+585,PLW,Palau
+586,PAK,Pakistan
+591,PAN,Panama
+598,PNG,Papua New Guinea
+600,PRY,Paraguay
+604,PER,Peru
+608,PHL,Philippines
+616,POL,Poland
+620,PRT,Portugal
+624,GNB,Guinea-Bissau
+626,TLS,Timor-Leste
+634,QAT,Qatar
+642,ROM,Romania
+643,RUS,Russian Federation
+646,RWA,Rwanda
+659,KNA,Saint Kitts and Nevis
+660,AIA,Anguilla
+662,LCA,Saint Lucia
+666,SPM,Saint Pierre and Miquelon
+670,VCT,Saint Vincent and the Grenadines
+678,STP,Sao Tomé and Principe
+682,SAU,"Saudi Arabia, Kingdom of"
+686,SEN,Senegal
+690,SYC,Seychelles
+694,SLE,Sierra Leone
+702,SGP,Singapore
+703,SVK,Slovak Republic
+704,VNM,Viet Nam
+705,SVN,Slovenia
+706,SOM,Somalia
+710,ZAF,South Africa
+716,ZWE,Zimbabwe
+724,ESP,Spain
+728,SSD,South Sudan
+736,SDN,Sudan
+740,SUR,Suriname
+748,SWZ,Eswatini
+752,SWE,Sweden
+756,CHE,Switzerland
+760,SYR,Syrian Arab Republic
+762,TJK,Tajikistan
+764,THA,Thailand
+768,TGO,Togo
+772,TKL,Tokelau
+776,TON,Tonga
+780,TTO,Trinidad and Tobago
+784,ARE,United Arab Emirates
+788,TUN,Tunisia
+792,TUR,Türkiye
+795,TKM,Turkmenistan
+796,TCA,Turks and Caicos Islands
+798,TUV,Tuvalu
+800,UGA,Uganda
+804,UKR,Ukraine
+807,MKD,North Macedonia
+810,SUN,U.S.S.R.
+818,EGY,Egypt
+826,GBR,United Kingdom
+834,TZA,Tanzania
+840,USA,United States of America
+854,BFA,Burkina Faso
+858,URY,Uruguay
+860,UZB,Uzbekistan
+862,VEN,"Venezuela, Bolivarian Republic of"
+876,WLF,Wallis and Futuna Islands
+882,WSM,Samoa
+887,YEM,Yemen
+888,XKX,Kosovo (under UNSC res. 1244)
+890,YUG,"Yugoslavia, Socialist Federal Republic of"
+891,SCG,Serbia and Montenegro
+892,SRB,Serbia
+893,MNE,Montenegro
+894,ZMB,Zambia
+918,EEC,European Union
+964,CEM,Central African Economic and Monetary Community (CAEMC)

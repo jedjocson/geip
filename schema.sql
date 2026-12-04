@@ -1,15 +1,14 @@
--- Global Economic Intelligence Platform: raw storage for World Bank CSV ingestion.
--- Safe to run repeatedly. The core, staging and marts schemas are built by dbt (see dbt/).
+-- Global Economic Intelligence Platform: raw storage for WTO Timeseries API ingestion.
+-- Safe to run repeatedly. The staging, core and marts schemas are built by dbt (see dbt/).
 
 CREATE SCHEMA IF NOT EXISTS raw;
 
--- One row per source file we have seen. sha256 makes reruns idempotent.
+-- One row per distinct download. sha256 (over the parsed rows) makes reruns idempotent.
 CREATE TABLE IF NOT EXISTS raw.files (
     file_id         serial PRIMARY KEY,
-    source          text        NOT NULL,          -- e.g. 'worldbank'
+    source          text        NOT NULL,          -- 'wto'
     path            text        NOT NULL,
     sha256          char(64)    NOT NULL UNIQUE,
-    source_updated  date,                          -- "Last Updated Date" from the file header
     ingested_at     timestamptz NOT NULL DEFAULT now(),
     status          text        NOT NULL DEFAULT 'pending'
                     CHECK (status IN ('pending', 'loaded', 'failed')),
@@ -18,34 +17,33 @@ CREATE TABLE IF NOT EXISTS raw.files (
     error           text
 );
 
--- Every non-null value in every file, unfiltered, exactly as parsed.
--- This is the preserved raw copy; dbt derives the core tables from it.
-CREATE TABLE IF NOT EXISTS raw.observations (
-    file_id         integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
-    country_code    text    NOT NULL,
-    country_name    text    NOT NULL,
-    indicator_code  text    NOT NULL,
-    year            integer NOT NULL,
-    value           double precision NOT NULL,
-    PRIMARY KEY (file_id, country_code, indicator_code, year)
-);
-
--- Country and indicator metadata exactly as in the files' Metadata_* CSVs, one set per file.
-CREATE TABLE IF NOT EXISTS raw.country_meta (
-    file_id         integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
-    country_code    text    NOT NULL,
-    table_name      text,
-    region          text,
-    income_group    text,
-    special_notes   text,
-    PRIMARY KEY (file_id, country_code)
-);
-
-CREATE TABLE IF NOT EXISTS raw.indicator_meta (
-    file_id         integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
-    indicator_code  text    NOT NULL,
-    indicator_name  text,
-    source_note     text,
-    source_org      text,
-    PRIMARY KEY (file_id, indicator_code)
+-- Every row of every WTO Timeseries API download (fetch_wto.py), exactly as in the JSON,
+-- including rows without a numeric value. dbt maps the numeric economy codes to ISO3.
+CREATE TABLE IF NOT EXISTS raw.wto_observations (
+    file_id                         integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
+    indicator_category_code         text,
+    indicator_category              text,
+    indicator_code                  text    NOT NULL,
+    indicator                       text,
+    reporting_economy_code          text    NOT NULL,
+    reporting_economy               text,
+    partner_economy_code            text    NOT NULL,
+    partner_economy                 text,
+    product_classification_code     text,
+    product_classification          text,
+    product_code                    text    NOT NULL,
+    product                         text,
+    period_code                     text    NOT NULL,
+    period                          text,
+    frequency_code                  text,
+    frequency                       text,
+    unit_code                       text,
+    unit                            text,
+    year                            integer NOT NULL,
+    value_flag_code                 text,
+    value_flag                      text,
+    text_value                      text,
+    value                           double precision,
+    PRIMARY KEY (file_id, indicator_code, reporting_economy_code, partner_economy_code,
+                 product_code, period_code, year)
 );

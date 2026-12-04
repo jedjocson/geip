@@ -24,12 +24,10 @@ select
     v.file_id,
     v.ingested_at as updated_at
 from {{ ref('stg_observation_version') }} v
-join {{ ref('stg_country') }} c using (country_code)
+join {{ ref('stg_country') }} c using (country_code)  -- only economies with an ISO3 code
 cross join yrs
 where v.is_latest
   and v.year between yrs.start_year and yrs.end_year
   {% if countries %}
   and v.country_code in ({{ "'" ~ countries | join("', '") ~ "'" }})
-  {% else %}
-  and not c.is_aggregate
   {% endif %}

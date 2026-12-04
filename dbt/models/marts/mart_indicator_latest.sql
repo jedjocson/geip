@@ -11,9 +11,6 @@ with ranked as (
 select
     country_code,
     country_name,
-    region,
-    income_group,
-    is_aggregate,
     indicator_code,
     indicator_name,
     unit,

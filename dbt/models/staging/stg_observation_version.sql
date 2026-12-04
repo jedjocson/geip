@@ -1,6 +1,6 @@
--- Every value of every loaded file, numbered per country / indicator / year in the order the
--- files were published (source date, then load order). The newest version is the current
--- value; earlier ones are what the source has since revised.
+-- Every value of every loaded download, numbered per country / indicator / year in load order
+-- (WTO downloads carry no publish date). The newest version is the current value; earlier
+-- ones are what the WTO has since revised.
 with numbered as (
     select
         o.file_id,
@@ -11,9 +11,9 @@ with numbered as (
         f.ingested_at,
         row_number() over (
             partition by o.country_code, o.indicator_code, o.year
-            order by f.source_updated nulls first, o.file_id
+            order by o.file_id
         ) as version
-    from {{ source('raw', 'observations') }} o
+    from {{ ref('stg_wto_observation') }} o
     join {{ ref('stg_files') }} f using (file_id)
 )
 
