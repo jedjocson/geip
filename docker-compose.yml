@@ -14,11 +14,12 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set AIRFLOW_FERNET_KEY in .env}
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
     AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:?set AIRFLOW_SECRET_KEY in .env}
-    # The pipeline code (ingest.py, fetch.py) is mounted at /opt/geip.
+    # The pipeline code (fetch_wto.py, ingest_wto.py) is mounted at /opt/geip.
     PYTHONPATH: /opt/geip
-    # Read by ingest.connect(). Points at the geip-db service below.
+    # Read by ingest_wto.connect(). Points at the geip-db service below.
     DATABASE_URL: postgresql://postgres:${GEIP_DB_PASSWORD:?set GEIP_DB_PASSWORD in .env}@geip-db:5432/geip
-    FRED_API_KEY: ${FRED_API_KEY:-}
+    # Read by fetch_wto.py. If blank, fetch_wto fails with a clear error.
+    WTO_API_KEY: ${WTO_API_KEY:-}
     # Read by dbt/profiles.yml. The repo is mounted read-write, so keep dbt's output out of it.
     DBT_HOST: geip-db
     DBT_PORT: "5432"
