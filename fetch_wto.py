@@ -1,12 +1,13 @@
 """Download WTO services imports (BaTiS indicator BAT_BV_M) into datasources/wto/.
 
 Telecommunications, computer and information services (pc=SI) imported from the
-world (p=000) by Ireland, Italy, Norway, Poland, Sweden, Switzerland, the UK and
-the US, in million US dollars, for all years.
+world (p=000) by 10 EU countries
+(Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland, United Kingdom)
+in million US dollars, for all available years.
 
 Calls the WTO Timeseries API:
 
-    https://api.wto.org/timeseries/v1/data?i=BAT_BV_M&r=372,380,578,616,752,756,826,840&p=000&pc=SI&ps=all
+    https://api.wto.org/timeseries/v1/data?i=BAT_BV_M&r=208,250,276,372,380,578,616,752,756,826&p=000&pc=SI&ps=all
 
 and saves the JSON response, unchanged, to datasources/wto/BAT_BV_M.json.
 The file is replaced only after the whole response has been downloaded and
@@ -36,7 +37,7 @@ DEFAULT_SOURCES = ROOT / "datasources"
 URL = "https://api.wto.org/timeseries/v1/data"
 PARAMS = {
     "i": "BAT_BV_M",
-    "r": "372,380,578,616,752,756,826,840",
+    "r": "208,250,276,372,380,578,616,752,756,826",
     "p": "000",
     "pc": "SI",
     "ps": "all",

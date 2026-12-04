@@ -51,7 +51,7 @@ Python (requests) · PostgreSQL · dbt Core · Apache Airflow · Metabase OSS ·
 Constraint: public data and free, locally runnable tools; no paid cloud services.
 
 ## Scope
-- Ireland, Italy, Norway, Poland, Sweden, Switzerland, the UK and the US.
+- Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland and the UK.
 - One indicator: ICT services imports from the world (`WTO.BAT_BV_M.SI`), 2005 onwards.
 - Expand to more countries or service categories once the pipeline is reliable: both are query parameters in
   `fetch_wto.py`.
@@ -61,7 +61,7 @@ Constraint: public data and free, locally runnable tools; no paid cloud services
 Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
 
 `fetch_wto.py` calls the WTO Timeseries API for indicator `BAT_BV_M` (BaTiS balanced services imports),
-service category `SI` (telecommunications, computer and information services), partner World, for the eight
+service category `SI` (telecommunications, computer and information services), partner World, for the
 countries above, all years. It needs `WTO_API_KEY` and saves the JSON response unchanged to
 `datasources/wto/BAT_BV_M.json`; a failed download keeps the previous file.
 

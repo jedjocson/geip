@@ -52,7 +52,7 @@ def test_download_sends_query_and_key():
     assert fetch_wto.download(KEY, session=s) == GOOD
     [(url, params)] = s.calls
     assert url == "https://api.wto.org/timeseries/v1/data"
-    assert params == {"i": "BAT_BV_M", "r": "372,380,578,616,752,756,826,840",
+    assert params == {"i": "BAT_BV_M", "r": "208,250,276,372,380,578,616,752,756,826",
                       "p": "000", "pc": "SI", "ps": "all", "subscription-key": KEY}
 
 
