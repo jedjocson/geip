@@ -1,6 +1,6 @@
 # Building a Market-Targeting Data Platform in a Week with Claude Code
 
-**Short answer:** I built the Global Economic Intelligence Platform (GEIP) to answer one question for our startup: *which countries should we target for client acquisition?* Every Monday it downloads WTO data on each country's imports of telecommunications, computer and information services, keeps an exact copy of every download, turns it into clean tables with dbt, and puts it in Metabase dashboards. It took about a week, from November 26 to December 4, 2026, working with Claude Code. Most of that week went into how the data is stored, not into charts. The main idea: load the raw data once, exactly as it arrives, and build everything else from it with SQL that can be rerun at any time.
+**Short answer:** I built the Global Economic Intelligence Platform (GEIP) to answer one question for our startup: *which countries should we target for client acquisition?* Every Monday it downloads WTO data on each country's imports of telecommunications, computer and information services, keeps an exact copy of every download, turns it into clean tables with dbt, and puts it in Metabase dashboards. It took about a week, from November 26 to December 4, 2026, working with Claude Code. Most of that week went into how the data is stored, not into charts. The main idea: load the raw data once, exactly as it arrives, and build everything else from it with SQL that can be rerun at any time. Alongside the trade data, it carries a one-off survey of how many people speak English in each EU country, kept in the repo as a dbt seed because a new edition comes out only every several years.
 
 It isn't a toy demo. It keeps the old value whenever the WTO revises a number. It runs about 45 data-quality checks on every refresh and fails loudly when one breaks. It runs entirely on a laptop with Docker, with no paid cloud services.
 
@@ -39,10 +39,11 @@ flowchart LR
     end
 
     WTO --> F
+    EB(["Eurobarometer 540 CSV<br/>English speakers, in the repo"]) -->|dbt seed| D
     D --> M[("Metabase<br/>dashboards on marts.*")]
 ```
 
-The three steps of `geip_refresh`, from download to dashboard.
+The three steps of `geip_refresh`, from download to dashboard. The survey CSV skips fetch and load: `dbt build` loads it directly.
 
 ## Step 1: How did I get the data in?
 
@@ -92,8 +93,30 @@ The checks cover what the brief asked for and a few things I learned to worry ab
 - Every WTO value is in million US$, since staging multiplies by a million.
 - Every observation traces back to a loaded download, and every loaded download's raw row count matches what was parsed.
 - Every row in `observation_history` actually changed the value, and every mart has a unique grain.
+- Every Eurobarometer country maps to ISO3, appears once, and has percentages between 0 and 100.
 
 On the Python side, 34 pytest tests cover the fetch rules and the ingest behavior against a throwaway `geip_test` database, including running dbt against it.
+
+## How did I add a source that almost never changes?
+
+The WTO numbers say how much a country buys from abroad. They don't say whether we could talk to the buyers. For that I added the share of people who speak English in each EU country, from the European Commission's Special Eurobarometer 540 survey (2023). It covers 27 countries, from Ireland at 97% to Romania at 27%.
+
+A survey like this comes out every several years, as a table in a PDF report. Writing a fetch script, an ingest script and an Airflow task for it would have been three new things to maintain for data that changes once or twice a decade. So it's a **dbt seed**: a CSV in `dbt/seeds/eurobarometer_english_2023.csv`, committed to the repo, that `dbt build` loads into a table on every run. Updating it means editing the CSV and committing it.
+
+From there it joins the same path as the WTO data:
+
+- `stg_eurobarometer_observation` turns the CSV's three percentage columns (total, mother tongue, other language) into one row per country, indicator and year. The survey uses Eurostat country codes (`EL` is Greece, not `GR`), so an existing Eurostat-to-ISO3 seed maps them.
+- The three indicators get codes like `EB.ENGLISH.TOTAL.PC_RESP` and the unit "% of respondents", and land in `core.observation` next to the WTO figures.
+- The wide mart has a new `english_speakers_pct` column, so a Metabase chart can put import volume and English reach side by side.
+- A test checks that every country code maps to ISO3, no country appears twice, and every percentage is between 0 and 100.
+
+Choosing a seed means giving up some of the guarantees the WTO data has, and I'd rather say so than pretend otherwise:
+
+- **No download to trace back to.** Seed rows have no `file_id` or ingestion time. Their record is the CSV's git history.
+- **No revision tracking.** Editing a value replaces it. `observation_history` won't show the change, but `git log` on the CSV will.
+- **It ages out.** `core.observation` keeps the last 10 years by default, so the 2023 figures drop out around 2033 unless a newer survey has been added.
+
+For a source that's small, published by hand and rarely updated, that's the right trade. For anything that changes weekly, it isn't.
 
 ## What went wrong, and what did I learn?
 
@@ -119,6 +142,7 @@ I deleted it. What replaced it is a `marts` schema shaped for Metabase, so build
 
 - **Start from the question.** "Which countries should we target?" picked the source, the indicator and the mart shapes.
 - **Keep the raw data exactly as it arrived.** Every later decision can be changed and rebuilt. A value you overwrote can't be recovered.
+- **Match the machinery to how often the data changes.** A weekly API gets fetch, load and revision tracking. A survey published every few years gets a CSV in the repo.
 - **Make reruns boring.** Hash the inputs, load each download in one transaction, and swap files in only after they're checked. Then retries are free.
 - **Put each decision in one place.** Python downloads and loads. SQL decides what's current, what's selected and what changed.
 - **Make bad data fail the run.** A red task in Airflow is cheap. A wrong number on a dashboard someone already trusted is not.
@@ -133,7 +157,7 @@ No, it gives a shortlist. ICT services imports measure what a country buys from 
 
 ### Why load raw downloads instead of calling the API every time?
 
-Because the raw downloads are the record. Every number in the marts traces back to a `file_id`, a hash and the time it was ingested. If a number looks wrong, you can find the exact download it came from.
+Because the raw downloads are the record. Every WTO number in the marts traces back to a `file_id`, a hash and the time it was ingested. If a number looks wrong, you can find the exact download it came from. The Eurobarometer figures are the exception: they come from a CSV in the repo, so their record is the git history of that file.
 
 ### How are revisions tracked?
 
@@ -149,4 +173,4 @@ Nothing beyond a laptop. PostgreSQL, Airflow, dbt Core and Metabase are all free
 
 ### What's next?
 
-More countries and more service categories, so the ranking covers every market we could sell into. Both are query parameters in `fetch_wto.py`; the staging models already build an indicator code for any WTO indicator and service category, and each new one needs a unit and a mart column. After that, anomaly detection on top of the revision history.
+More countries and more service categories, so the ranking covers every market we could sell into. Both are query parameters in `fetch_wto.py`; the staging models already build an indicator code for any WTO indicator and service category, and each new one needs a unit and a mart column. When the next Eurobarometer language survey comes out, its rows go into the same seed with the new survey year; the duplicate check will need to look at country and year together then. After that, anomaly detection on top of the revision history.
