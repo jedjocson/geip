@@ -1,6 +1,6 @@
 version: 2
 
-# Tables for Metabase. Countries only: WTO groupings (World, EU, ...) have no ISO3 code.
+# Tables for Metabase. Countries only: WTO and Eurostat groupings (World, EU, ...) have no ISO3 code.
 
 models:
   - name: mart_indicator_by_country_year
@@ -13,12 +13,12 @@ models:
         description: Country name.
         data_tests: [not_null]
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category) or ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.
       - name: unit
-        description: Unit of the value, e.g. current US$.
+        description: Unit of the value, e.g. current US$ or % of individuals.
       - name: frequency
         description: Reporting frequency (annual, quarterly, monthly).
       - name: year
@@ -48,6 +48,8 @@ models:
         data_tests: [not_null]
       - name: ict_services_imports_usd
         description: Imports of telecommunications, computer and information services from the world, current US$ (WTO BaTiS balanced values).
+      - name: individuals_selling_online_pct
+        description: Individuals who used the internet to sell goods or services, % of all individuals (Eurostat tin00098; 0-100, not a fraction).
 
   - name: mart_indicator_latest
     description: One row per country and indicator at that series' own latest year.
@@ -58,7 +60,7 @@ models:
       - name: country_name
         description: Country name.
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category) or ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.

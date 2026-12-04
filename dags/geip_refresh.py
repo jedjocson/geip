@@ -1,10 +1,13 @@
-"""Weekly refresh of the GEIP WTO data.
+"""Weekly refresh of the GEIP WTO and Eurostat data.
 
-    fetch_wto  ->  ingest_wto (raw tables)  ->  dbt_build (staging, core, marts + tests)
+    fetch_wto       ->  ingest_wto       \
+                                          ->  dbt_build (staging, core, marts + tests)
+    fetch_eurostat  ->  ingest_eurostat  /
 
 The repo is mounted at /opt/geip and on PYTHONPATH (see docker-compose.yml), so
-this calls fetch_wto.py and ingest_wto.py directly. Both are idempotent: unchanged
-downloads are skipped, so retries and manual re-triggers are safe.
+this calls the fetch_*.py and ingest_*.py scripts directly. All are idempotent: unchanged
+downloads are skipped, so retries and manual re-triggers are safe. dbt_build runs only
+when both sources loaded.
 
 Trigger with config to backfill, e.g. {"start_year": 2005} or {"force": true}.
 """
@@ -31,7 +34,7 @@ from airflow.operators.bash import BashOperator
         "force": Param(False, type="boolean", description="reload a raw download already ingested"),
     },
     default_args={"owner": "geip"},
-    tags=["geip", "wto"],
+    tags=["geip", "wto", "eurostat"],
 )
 def geip_refresh():
     @task(retries=3, retry_delay=timedelta(minutes=10), retry_exponential_backoff=True)
@@ -55,6 +58,23 @@ def geip_refresh():
         if status:
             raise RuntimeError(f"ingest_wto.py exited with status {status}")
 
+    @task(retries=3, retry_delay=timedelta(minutes=10), retry_exponential_backoff=True)
+    def fetch_eurostat() -> None:
+        import fetch_eurostat
+
+        fetch_eurostat.fetch()  # keeps the previous file on failure; raising lets Airflow retry
+
+    @task(retries=1, retry_delay=timedelta(minutes=5))
+    def ingest_eurostat(params=None) -> None:
+        import ingest_eurostat
+
+        argv = ["--no-fetch"]
+        if params.get("force"):
+            argv.append("--force")
+        status = ingest_eurostat.main(argv)
+        if status:
+            raise RuntimeError(f"ingest_eurostat.py exited with status {status}")
+
     # Builds staging, core and marts from the raw tables, then runs every dbt test. A failing
     # test fails the task, so bad data is flagged here instead of reaching the dashboard.
     dbt_build = BashOperator(
@@ -69,6 +89,7 @@ def geip_refresh():
     )
 
     fetch_wto() >> ingest_wto() >> dbt_build
+    fetch_eurostat() >> ingest_eurostat() >> dbt_build
 
 
 geip_refresh()

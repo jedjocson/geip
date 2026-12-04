@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: raw
     schema: raw
-    description: Loaded by ingest_wto.py exactly as parsed from the WTO Timeseries API.
+    description: Loaded by ingest_wto.py and ingest_eurostat.py exactly as parsed from the WTO Timeseries API and Eurostat.
     tables:
       - name: files
         columns:
@@ -15,3 +15,4 @@ sources:
             data_tests:
               - accepted_values: {arguments: {values: [pending, loaded, failed]}}
       - name: wto_observations
+      - name: eurostat_observations

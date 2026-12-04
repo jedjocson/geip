@@ -78,8 +78,8 @@ All containers restart automatically whenever Docker starts, so you only need th
 2. Find the `geip_refresh` job. It starts **paused**: click the toggle on the left to unpause it. From now
    on it runs by itself every Monday at 06:00 UTC.
 3. Don't wait for Monday: click the **▶ (Trigger DAG)** button on the right to run it now.
-4. Click `geip_refresh` to watch it. After a few minutes the three steps (`fetch_wto`, `ingest_wto`,
-   `dbt_build`) should all be green. A red step means something failed. See
+4. Click `geip_refresh` to watch it. After a few minutes the five steps (`fetch_wto`, `ingest_wto`,
+   `fetch_eurostat`, `ingest_eurostat`, `dbt_build`) should all be green. A red step means something failed. See
    [What to do if something looks wrong](README.md#how-the-pipeline-works).
 
 The data is now in the `geip` database. To look at it directly (asks for `GEIP_DB_PASSWORD`; needs `psql`,
@@ -142,12 +142,14 @@ Then:
 .venv/bin/python ingest_wto.py                # download, create raw tables if missing, load
 .venv/bin/python ingest_wto.py --no-fetch     # load the file already in datasources/wto/ (offline)
 .venv/bin/python ingest_wto.py --force        # reload a download that was already loaded
+.venv/bin/python fetch_eurostat.py            # only download the latest data into datasources/eurostat/
+.venv/bin/python ingest_eurostat.py           # same flags as ingest_wto.py (--dry-run, --no-fetch, --force)
 .venv/bin/dbt build --project-dir dbt --profiles-dir dbt     # build the tables and run the quality checks
 .venv/bin/dbt build --project-dir dbt --profiles-dir dbt --vars '{countries: [IRL, USA], start_year: 2005}'
 ```
 
 Rerunning any of these is safe: unchanged downloads are skipped and nothing is loaded twice. See the README
-for what [ingest](README.md#ingestion-wto-api) and
+for what ingest ([WTO](README.md#ingestion-wto-api), [Eurostat](README.md#ingestion-eurostat-api)) and
 [dbt](README.md#transformations-and-tests-dbt) build.
 
 ### Run the tests

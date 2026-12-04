@@ -1,7 +1,14 @@
 -- Every value of every loaded download, numbered per country / indicator / year in load order
--- (WTO downloads carry no publish date). The newest version is the current value; earlier
--- ones are what the WTO has since revised.
-with numbered as (
+-- (downloads carry no publish date). The newest version is the current value; earlier ones are
+-- what the source has since revised. Indicator codes are prefixed per source (WTO., ESTAT.),
+-- so versions never mix sources.
+with observations as (
+    select file_id, country_code, indicator_code, year, value from {{ ref('stg_wto_observation') }}
+    union all
+    select file_id, country_code, indicator_code, year, value from {{ ref('stg_eurostat_observation') }}
+),
+
+numbered as (
     select
         o.file_id,
         o.country_code,
@@ -13,7 +20,7 @@ with numbered as (
             partition by o.country_code, o.indicator_code, o.year
             order by o.file_id
         ) as version
-    from {{ ref('stg_wto_observation') }} o
+    from observations o
     join {{ ref('stg_files') }} f using (file_id)
 )
 
