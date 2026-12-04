@@ -13,7 +13,7 @@ models:
         description: Country name.
         data_tests: [not_null]
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category) or ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.
@@ -32,7 +32,7 @@ models:
       - name: yoy_pct_change
         description: yoy_change divided by the previous value (fraction, 0.05 = 5%); NULL if no prior year or prior value is 0.
       - name: updated_at
-        description: When the underlying download was ingested.
+        description: When the underlying download was ingested; NULL for seed-backed data (Eurobarometer).
 
   - name: mart_country_year_wide
     description: One row per country and year with one column per indicator.
@@ -50,6 +50,8 @@ models:
         description: Imports of telecommunications, computer and information services from the world, current US$ (WTO BaTiS balanced values).
       - name: individuals_selling_online_pct
         description: Individuals who used the internet to sell goods or services, % of all individuals (Eurostat tin00098; 0-100, not a fraction).
+      - name: english_speakers_pct
+        description: Respondents who speak English as mother tongue or another language, % (Special Eurobarometer 540; 0-100, survey years only, EU countries only).
 
   - name: mart_indicator_latest
     description: One row per country and indicator at that series' own latest year.
@@ -60,7 +62,7 @@ models:
       - name: country_name
         description: Country name.
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category) or ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.
@@ -81,4 +83,4 @@ models:
       - name: years_behind
         description: Newest year in the data minus this row's year; 0 means current.
       - name: updated_at
-        description: When the underlying download was ingested.
+        description: When the underlying download was ingested; NULL for seed-backed data (Eurobarometer).

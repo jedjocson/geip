@@ -1,3 +1,6 @@
 indicator_code,unit
 WTO.BAT_BV_M.SI,current US$
 ESTAT.I_IUSELL.IND_TOTAL.PC_IND,% of individuals
+EB.ENGLISH.TOTAL.PC_RESP,% of respondents
+EB.ENGLISH.MOTHER_TONGUE.PC_RESP,% of respondents
+EB.ENGLISH.FOREIGN.PC_RESP,% of respondents

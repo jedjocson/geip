@@ -32,6 +32,20 @@ seeds:
       # Eurostat geo codes for countries (EL = Greece, UK = United Kingdom). Aggregates such
       # as EU27_2020 are left out on purpose.
       +column_types: {geo: text, country_code: text, eurostat_name: text}
+    eurobarometer_english_2023:
+      # Share of people who speak English, by EU country, from Special Eurobarometer 540
+      # (2023). Hand-maintained static snapshot: edit the CSV and re-run `dbt seed` when a
+      # new survey comes out. country_code is the Eurostat geo code (EL = Greece), so join
+      # through eurostat_country_codes to get ISO3.
+      +column_types:
+        country_code: text
+        country: text
+        total_english_pct: numeric
+        mother_tongue_pct: numeric
+        other_language_pct: numeric
+        sample_size: integer
+        survey_year: integer
+        source: text
 
 # Which observations reach core.observation. Override per run, e.g.
 #   dbt build --vars '{countries: [PHL, USA], start_year: 2000}'

@@ -206,10 +206,13 @@ def test_dbt_builds_core_and_marts_with_both_sources(conn, tmp_path):
     assert core(conn, f"SELECT indicator_name, unit, frequency, source, source_org FROM core.indicator WHERE indicator_code = '{IND}'") == [
         ("Internet use: selling goods or services - All individuals (Percentage of individuals)",
          "% of individuals", "annual", "eurostat", "Eurostat")]
-    assert core(conn, "SELECT country_code, country_name FROM core.country ORDER BY 1") == [
+    # core.country and the wide mart also hold the Eurobarometer seed, which is always loaded.
+    assert core(conn, "SELECT country_code, country_name FROM core.country WHERE country_code IN ('DNK', 'GBR') ORDER BY 1") == [
         ("DNK", "Denmark"), ("GBR", "United Kingdom")]
     assert core(conn, """SELECT country_code, year, ict_services_imports_usd, individuals_selling_online_pct
-                         FROM marts.mart_country_year_wide ORDER BY 1, 2""") == [
+                         FROM marts.mart_country_year_wide
+                         WHERE ict_services_imports_usd IS NOT NULL OR individuals_selling_online_pct IS NOT NULL
+                         ORDER BY 1, 2""") == [
         ("DNK", 2020, 5000e6, 30.34), ("DNK", 2021, None, 32.10), ("GBR", 2020, None, 22.42)]
 
 

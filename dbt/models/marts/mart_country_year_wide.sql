@@ -4,7 +4,8 @@ with pivoted as (
         country_code,
         year,
         max(value) filter (where indicator_code = 'WTO.BAT_BV_M.SI') as ict_services_imports_usd,
-        max(value) filter (where indicator_code = 'ESTAT.I_IUSELL.IND_TOTAL.PC_IND') as individuals_selling_online_pct
+        max(value) filter (where indicator_code = 'ESTAT.I_IUSELL.IND_TOTAL.PC_IND') as individuals_selling_online_pct,
+        max(value) filter (where indicator_code = 'EB.ENGLISH.TOTAL.PC_RESP') as english_speakers_pct
     from {{ ref('observation') }}
     group by country_code, year
 )
@@ -14,6 +15,7 @@ select
     c.country_name,
     p.year,
     p.ict_services_imports_usd,
-    p.individuals_selling_online_pct
+    p.individuals_selling_online_pct,
+    p.english_speakers_pct
 from pivoted p
 join {{ ref('country') }} c using (country_code)

@@ -12,6 +12,10 @@ with named as (
     from {{ source('raw', 'eurostat_observations') }} o
     join {{ ref('stg_files') }} f using (file_id)
     join {{ ref('eurostat_country_codes') }} c on c.geo = o.geo
+    union all
+    select distinct c.country_code, c.eurostat_name, 3
+    from {{ ref('eurobarometer_english_2023') }} e
+    join {{ ref('eurostat_country_codes') }} c on c.geo = e.country_code
 )
 
 select distinct on (country_code) country_code, country_name

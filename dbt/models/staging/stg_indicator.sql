@@ -7,6 +7,10 @@ with named as (
     select indicator_code, indicator_name, source_note,
            'eurostat' as source, 'Eurostat' as source_org
     from {{ ref('stg_eurostat_indicator') }}
+    union all
+    select indicator_code, indicator_name, source_note,
+           'eurobarometer' as source, 'European Commission (Eurobarometer)' as source_org
+    from {{ ref('stg_eurobarometer_indicator') }}
 )
 
 select

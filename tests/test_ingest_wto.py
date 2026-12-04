@@ -206,7 +206,9 @@ def test_dbt_builds_core_and_marts(conn, tmp_path):
          "current US$", "annual", "wto", "World Trade Organization")]
     assert core(conn, "SELECT year, ict_services_imports_usd FROM marts.mart_country_year_wide WHERE country_code = 'PHL' ORDER BY 1") == [
         (2020, 1234e6), (2021, 2000e6)]
-    assert core(conn, "SELECT country_code, country_name FROM core.country") == [("PHL", "Philippines")]
+    # core.country also lists the Eurobarometer seed's EU countries, which are always loaded.
+    assert core(conn, "SELECT country_code, country_name FROM core.country WHERE country_code = 'PHL'") == [
+        ("PHL", "Philippines")]
 
 
 def test_dbt_selection_vars(conn, tmp_path):
