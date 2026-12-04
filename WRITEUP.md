@@ -4,7 +4,7 @@
 
 It isn't a toy demo. It keeps the old value whenever the WTO revises a number. It runs about 45 data-quality checks on every refresh and fails loudly when one breaks. It runs entirely on a laptop with Docker, with no paid cloud services.
 
-Here's how it went, including the parts I rebuilt more than once, and the source I threw away.
+Here's how it went, including the parts I rebuilt more than once.
 
 ## What problem does GEIP solve?
 
@@ -43,14 +43,6 @@ flowchart LR
 ```
 
 The three steps of `geip_refresh`, from download to dashboard.
-
-## Why WTO data, and not the World Bank?
-
-The project started on World Bank indicators: GDP, inflation, unemployment and population for every country. The pipeline worked, and it answered nothing in particular. GDP tells you a country is big, not that anyone there buys what you sell.
-
-Once the question was client acquisition, the right measure was demand for the services themselves. The WTO's ICT services imports are that measure, so on December 4 I cut the World Bank source entirely, along with a planned FRED integration: their scripts, raw tables, models, tests and dashboard columns. What survived is everything that wasn't tied to one source: the raw-first design, hashing, revision history, dbt layers and the Airflow job.
-
-The lesson: start from the question. A pipeline that ingests "economic indicators" in general is easy to build and hard to use.
 
 ## Step 1: How did I get the data in?
 
@@ -105,12 +97,6 @@ On the Python side, 34 pytest tests cover the fetch rules and the ingest behavio
 
 ## What went wrong, and what did I learn?
 
-### The reconciliation that proved nothing
-
-In the World Bank days, one CSV file's header row lacked the trailing comma its data rows had. Pandas shifted every column one place left, the file parsed into zero rows, the reconciliation compared zero parsed with zero loaded, and the file was marked `loaded`.
-
-That source is gone, but the lesson stayed. A check that compares a number with itself proves nothing when both sides come from the same broken parse. That's why the checks live in dbt, downstream of ingest, where they can ask whether the data makes sense, such as whether every country maps and every unit is what we assume, not just whether two counts match.
-
 ### Widening the selection did nothing
 
 When ingest still applied the country and year selection, I widened it. The files hadn't changed, so their hashes matched, so ingest skipped them. No error, no new rows.
@@ -127,16 +113,16 @@ Nothing about this was hard to fix. But it ran fine on my machine every time, be
 
 Before Metabase, I built a Streamlit dashboard: filters, a chart grid, log scale, CSV download, friendly errors when the database was empty. It was good. It was also about 300 lines of code and tests to maintain that the brief never asked for, since Metabase was already in the suggested stack.
 
-I deleted it. What replaced it is a `marts` schema shaped for Metabase, so building a chart is picking a table and a column, not writing SQL. When building is cheap, it's easy to build the wrong thing well. Dropping the World Bank later was the same lesson at a bigger scale.
+I deleted it. What replaced it is a `marts` schema shaped for Metabase, so building a chart is picking a table and a column, not writing SQL. When building is cheap, it's easy to build the wrong thing well.
 
 ## How can you build a data pipeline like this as one person?
 
-- **Start from the question.** "Which countries should we target?" picked the source, the indicator and the mart shapes. "Economic indicators" picked nothing.
+- **Start from the question.** "Which countries should we target?" picked the source, the indicator and the mart shapes.
 - **Keep the raw data exactly as it arrived.** Every later decision can be changed and rebuilt. A value you overwrote can't be recovered.
 - **Make reruns boring.** Hash the inputs, load each download in one transaction, and swap files in only after they're checked. Then retries are free.
 - **Put each decision in one place.** Python downloads and loads. SQL decides what's current, what's selected and what changed.
 - **Make bad data fail the run.** A red task in Airflow is cheap. A wrong number on a dashboard someone already trusted is not.
-- **Follow the order in the brief.** Python and Postgres first, then orchestration, then transformations. Each layer was easier to add because the one below it already worked. It also made swapping the source cheap: only the bottom layer changed.
+- **Follow the order in the brief.** Python and Postgres first, then orchestration, then transformations. Each layer was easier to add because the one below it already worked.
 - **Run it where it will actually run.** Some bugs only appeared inside Docker, never in my terminal.
 
 ## Frequently asked questions
