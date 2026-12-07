@@ -1,6 +1,6 @@
-# Building a Market-Targeting Data Platform in a Week with Claude Code
+# Building Target Market Finder in a Week with Claude Code
 
-**Short answer:** I built the Global Economic Intelligence Platform (GEIP) to answer one question for our startup: *which countries should we target for client acquisition?* Every Monday it downloads WTO data on each country's imports of telecommunications, computer and information services, plus Eurostat data on how many people sell online, keeps an exact copy of every download, turns it into clean tables with dbt, and shows them in Metabase. A Eurobarometer survey of English speakers per EU country rides along as a dbt seed. It took about a week (November 26 to December 4, 2026), runs entirely on a laptop with Docker, and costs nothing.
+**Short answer:** I built Target Market Finder, a small data pipeline and dashboard, to answer one question for our startup: *which countries should we target for client acquisition?* Every Monday it downloads WTO data on each country's imports of telecommunications, computer and information services, plus Eurostat data on how many people sell online, keeps an exact copy of every download, turns it into clean tables with dbt, and shows them in Metabase. A Eurobarometer survey of English speakers per EU country rides along as a dbt seed. It took about a week (November 26 to December 4, 2026), runs entirely on a laptop with Docker, and costs nothing.
 
 ## Who is this project for?
 
@@ -41,6 +41,14 @@ flowchart LR
 Backfills are run parameters: `{"start_year": 2005}` widens the window in dbt, `{"force": true}` reloads a download.
 
 The Eurobarometer survey comes out every several years, so it's a CSV committed to the repo instead of a fetch-and-load pipeline. The trade-off: no download to trace it to and no revision history beyond `git log`.
+
+## Why Postgres and not a data warehouse?
+
+Data engineers usually load analytics data into a warehouse such as Snowflake, BigQuery, Redshift or Databricks. Warehouses store data by column and keep storage and compute separate, so a query that scans billions of rows stays fast, and many analysts can query at once. You pay for that by the query or by the hour.
+
+None of that applies here. Each weekly download is a few hundred rows, and the biggest mart is about 270. Postgres handles millions of rows comfortably, so this project is several orders of magnitude away from where a warehouse starts to pay off. Postgres is free, runs in Docker next to Airflow, and it's the database app engineers already know. dbt works the same way on both. The models are plain SQL, so moving to a warehouse later mostly means swapping the dbt adapter and fixing a few dialect differences.
+
+Move when the data gets big, not because "real" data teams use a warehouse. The signs are tables in the hundreds of millions of rows, full-table scans that take minutes, many people running heavy queries at once, or the rest of the company's data already living in a warehouse you need to join against.
 
 ## What went wrong?
 
