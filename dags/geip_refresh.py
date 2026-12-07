@@ -22,6 +22,17 @@ from airflow.exceptions import AirflowFailException
 from airflow.models.param import Param
 from airflow.operators.bash import BashOperator
 
+SUPABASE_VARS = ("SUPABASE_DB_HOST", "SUPABASE_DB_USER", "SUPABASE_DB_PASSWORD")
+
+
+def require_supabase() -> None:
+    """Fail without retrying if .env doesn't say which Supabase database to write to."""
+    import os
+
+    missing = [v for v in SUPABASE_VARS if not os.environ.get(v, "").strip()]
+    if missing:
+        raise AirflowFailException(f"{', '.join(missing)} not set: add to .env and run docker compose up -d")
+
 
 @dag(
     dag_id="geip_refresh",
@@ -51,6 +62,7 @@ def geip_refresh():
     def ingest_wto(params=None) -> None:
         import ingest_wto
 
+        require_supabase()
         argv = ["--no-fetch"]
         if params.get("force"):
             argv.append("--force")
@@ -68,6 +80,7 @@ def geip_refresh():
     def ingest_eurostat(params=None) -> None:
         import ingest_eurostat
 
+        require_supabase()
         argv = ["--no-fetch"]
         if params.get("force"):
             argv.append("--force")

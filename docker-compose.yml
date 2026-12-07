@@ -2,7 +2,8 @@
 #   docker compose build
 #   docker compose up airflow-init     # once: migrate metadata DB, create admin user
 #   docker compose up -d               # UI at http://localhost:8080
-# The GEIP data lives in the geip-db service (published on localhost:5433 for psql/Metabase).
+# The GEIP data lives in Supabase (SUPABASE_DB_* in .env). The local geip-db service only holds the
+# throwaway geip_test database the pytest suite uses (published on localhost:5433).
 
 x-airflow-common: &airflow-common
   # Only airflow-init has a build section; the others reuse this tag. Several
@@ -16,14 +17,18 @@ x-airflow-common: &airflow-common
     AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:?set AIRFLOW_SECRET_KEY in .env}
     # The pipeline code (fetch_*.py, ingest_*.py) is mounted at /opt/geip.
     PYTHONPATH: /opt/geip
-    # Read by ingest_wto.connect() (also used by ingest_eurostat). Points at the geip-db service below.
-    DATABASE_URL: postgresql://postgres:${GEIP_DB_PASSWORD:?set GEIP_DB_PASSWORD in .env}@geip-db:5432/geip
+    # The project database in Supabase. DATABASE_URL is read by ingest_wto.connect() (also used by
+    # ingest_eurostat); the SUPABASE_DB_* variables by dbt/profiles.yml. Not required here, so
+    # docker compose still works for the test database without them; the DAG checks them instead.
+    SUPABASE_DB_HOST: ${SUPABASE_DB_HOST:-}
+    SUPABASE_DB_PORT: ${SUPABASE_DB_PORT:-5432}
+    SUPABASE_DB_USER: ${SUPABASE_DB_USER:-}
+    SUPABASE_DB_PASSWORD: ${SUPABASE_DB_PASSWORD:-}
+    SUPABASE_DB_NAME: ${SUPABASE_DB_NAME:-postgres}
+    DATABASE_URL: postgresql://${SUPABASE_DB_USER:-}:${SUPABASE_DB_PASSWORD:-}@${SUPABASE_DB_HOST:-}:${SUPABASE_DB_PORT:-5432}/${SUPABASE_DB_NAME:-postgres}?sslmode=require
     # Read by fetch_wto.py. If blank, fetch_wto fails with a clear error.
     WTO_API_KEY: ${WTO_API_KEY:-}
     # Read by dbt/profiles.yml. The repo is mounted read-write, so keep dbt's output out of it.
-    DBT_HOST: geip-db
-    DBT_PORT: "5432"
-    DBT_PASSWORD: ${GEIP_DB_PASSWORD}
     DBT_TARGET_PATH: /tmp/dbt/target
     DBT_LOG_PATH: /tmp/dbt/logs
   volumes:
@@ -35,10 +40,9 @@ x-airflow-common: &airflow-common
   depends_on:
     airflow-db:
       condition: service_healthy
-    geip-db:
-      condition: service_healthy
 
 services:
+  # Local Postgres for the test suite only (geip_test database); the pipeline writes to Supabase.
   geip-db:
     image: postgres:17
     environment:
@@ -95,8 +99,6 @@ services:
         condition: service_completed_successfully
       airflow-db:
         condition: service_healthy
-      geip-db:
-        condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -113,8 +115,6 @@ services:
       airflow-init:
         condition: service_completed_successfully
       airflow-db:
-        condition: service_healthy
-      geip-db:
         condition: service_healthy
     restart: unless-stopped
 

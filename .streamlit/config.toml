@@ -1,0 +1,8 @@
+# Streamlit theme for the dashboard (also used by Streamlit Community Cloud, which reads
+# .streamlit/config.toml at the repo root). Light, with blue accents to match the charts.
+[theme]
+base = "light"
+primaryColor = "#257de0"
+
+[server]
+headless = true

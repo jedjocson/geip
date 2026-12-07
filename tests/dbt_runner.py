@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 DBT_DIR = Path(__file__).resolve().parents[1] / "dbt"
 
@@ -19,6 +19,8 @@ def run_dbt(db_url: str, *args: str, vars: dict | None = None) -> subprocess.Com
         "DBT_USER": unquote(u.username or "postgres"),
         "DBT_PASSWORD": unquote(u.password or ""),
         "DBT_DBNAME": u.path.lstrip("/"),
+        # profiles.yml defaults to require (Supabase); the local test DB has no SSL.
+        "DBT_SSLMODE": parse_qs(u.query).get("sslmode", ["prefer"])[0],
     }
     cmd = [str(Path(sys.executable).parent / "dbt"), *(args or ("build",)),
            "--project-dir", str(DBT_DIR), "--profiles-dir", str(DBT_DIR)]

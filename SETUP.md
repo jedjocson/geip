@@ -4,13 +4,15 @@ This guide takes you from a fresh Mac to working dashboards. Follow parts 1–5 
 people who want to change the pipeline code. For what the pipeline does, see
 [How the pipeline works](README.md#how-the-pipeline-works) in the README.
 
-Everything runs locally in Docker. Nothing needs a paid cloud service.
+The project data lives in a free Supabase Postgres database, so the online dashboard can read it. Airflow
+runs locally in Docker. Nothing needs a paid service.
 
 | What | Where | Used for |
 |---|---|---|
-| `geip-db` (PostgreSQL) | `localhost:5433` | The project's data |
+| Supabase (PostgreSQL) | `<region>.pooler.supabase.com` | The project's data |
 | Airflow | http://localhost:8080 | Runs the weekly refresh (fetch → load → dbt) |
-| Metabase | http://localhost:3000 | Dashboards |
+| `geip-db` (PostgreSQL) | `localhost:5433` | Only the throwaway `geip_test` database for the tests (part 6) |
+| Streamlit dashboard | http://localhost:8501, then Streamlit Community Cloud | The dashboard (part 5) |
 
 ## 1. What you need first
 
@@ -36,17 +38,36 @@ cd geip
 cp .env.example .env
 ```
 
+### Create the Supabase database
+
+1. Sign up at https://supabase.com (the free plan is enough) and create a project. When it asks for a
+   database password, use **letters and digits only** (the *Generate a password* button can add symbols;
+   regenerate until it doesn't). Save the password: you'll need it below. Pick the region closest to you.
+2. Once the project is ready, click **Connect** at the top of the dashboard and choose **Session pooler**.
+   (Not *Direct connection*: it only works over IPv6, which Docker and many networks don't have.)
+   It shows a URL like
+   `postgresql://postgres.abcdefghijkl:[YOUR-PASSWORD]@aws-0-eu-central-1.pooler.supabase.com:5432/postgres`.
+
+The free plan pauses a project after a week without activity. The weekly refresh (part 4) keeps it awake;
+if it ever pauses, click **Restore** in the Supabase dashboard.
+
+### Fill in `.env`
+
 Open `.env` in an editor and replace each `<...>` value:
 
 | Setting | What to put |
 |---|---|
-| `GEIP_DB_PASSWORD` | A password you choose for the project database. **Letters and digits only.** It's pasted into the connection URLs, where symbols such as `@` or `/` would break them. |
+| `SUPABASE_DB_HOST` | The host from the Session pooler URL, e.g. `aws-0-eu-central-1.pooler.supabase.com` |
+| `SUPABASE_DB_USER` | The user from that URL, `postgres.` followed by your project ref, e.g. `postgres.abcdefghijkl` |
+| `SUPABASE_DB_PASSWORD` | The database password from step 1 |
+| `GEIP_DB_PASSWORD` | A password you choose for the local test database. **Letters and digits only.** It's pasted into a connection URL, where symbols such as `@` or `/` would break it. |
 | `AIRFLOW_FERNET_KEY` | The output of `openssl rand -base64 32 \| tr '+/' '-_'` |
 | `AIRFLOW_SECRET_KEY` | The output of `openssl rand -hex 32` |
 | `AIRFLOW_ADMIN_PASSWORD` | A password you choose for logging in to Airflow. The username is `AIRFLOW_ADMIN_USER` (`admin`). |
 | `WTO_API_KEY` | Your WTO API key. Sign up at https://apiportal.wto.org, subscribe to the Timeseries API, and copy the primary key from https://apiportal.wto.org/profile. Required: without it the refresh fails at its first step. |
 
-Leave `DATABASE_URL` and `TEST_DATABASE_URL` as they are; they pick up `GEIP_DB_PASSWORD` automatically.
+Leave the other settings (`SUPABASE_DB_PORT`, `SUPABASE_DB_NAME`, `DATABASE_URL`, `TEST_DATABASE_URL`) as
+they are; the URLs are built from the values above.
 
 `.env` is ignored by git, so your passwords stay on your machine.
 
@@ -56,8 +77,8 @@ Leave `DATABASE_URL` and `TEST_DATABASE_URL` as they are; they pick up `GEIP_DB_
 docker compose up -d --build
 ```
 
-The first run builds the Airflow image and takes a few minutes. It starts the project database, Airflow's own
-database, a one-off `airflow-init` job (sets up Airflow and creates your admin user), the Airflow webserver and
+The first run builds the Airflow image and takes a few minutes. It starts the local test database, Airflow's
+own database, a one-off `airflow-init` job (sets up Airflow and creates your admin user), the Airflow webserver and
 the scheduler.
 
 Check it worked:
@@ -74,6 +95,17 @@ All containers restart automatically whenever Docker starts, so you only need th
 
 ## 4. Load the data for the first time
 
+> **Already ran the pipeline before the move to Supabase?** Copy the local data across instead of starting
+> fresh, so the history of earlier downloads (and the revisions they record) comes with it. With the
+> containers up and part 6's `.venv` installed:
+>
+> ```bash
+> bash migrations/002_copy_to_supabase.sh
+> ```
+>
+> It copies the `raw` tables, checks the row counts match and runs `dbt build` in Supabase. Then continue
+> with step 1 below; the refresh will skip downloads that are already loaded.
+
 1. Open http://localhost:8080 and log in with `admin` and your `AIRFLOW_ADMIN_PASSWORD`.
 2. Find the `geip_refresh` job. It starts **paused**: click the toggle on the left to unpause it. From now
    on it runs by itself every Monday at 06:00 UTC.
@@ -82,16 +114,72 @@ All containers restart automatically whenever Docker starts, so you only need th
    `fetch_eurostat`, `ingest_eurostat`, `dbt_build`) should all be green. A red step means something failed. See
    [What to do if something looks wrong](README.md#how-the-pipeline-works).
 
-The data is now in the `geip` database. To look at it directly (asks for `GEIP_DB_PASSWORD`; needs `psql`,
-for example from `brew install libpq`):
+The data is now in Supabase. Browse it in the Supabase dashboard (*Table Editor*, then pick the `marts`
+schema), or with `psql` (needs `psql`, for example from `brew install libpq`):
 
 ```bash
-psql -h localhost -p 5433 -U postgres geip
+set -a; . ./.env; set +a
+psql "$DATABASE_URL"
 ```
 
-## 5. Dashboards (Metabase)
+The `raw`, `staging`, `core` and `marts` schemas aren't exposed through Supabase's automatic REST API, which
+only serves the `public` schema; they're only reachable with the database password.
 
-Start Metabase. The volume keeps your dashboards and settings if the container is ever removed:
+## 5. Dashboard (Streamlit)
+
+The dashboard is a Streamlit app, `dashboard/app.py`. It reads only the `marts` tables, through a read-only
+database login, and is meant to be published on Streamlit Community Cloud (free).
+
+### Create the read-only login (once)
+
+The dashboard gets its own Postgres user, `dashboard_reader`, that can read `marts` and nothing else, so the
+public app never holds your main database password. With `psql` installed (see part 4):
+
+```bash
+set -a; . ./.env; set +a
+READER_PASSWORD=$(openssl rand -hex 24)
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -v reader_password="$READER_PASSWORD" \
+     -f migrations/003_dashboard_reader.sql
+mkdir -p .streamlit
+echo "DASHBOARD_DATABASE_URL = \"postgresql://dashboard_reader.${SUPABASE_DB_USER#postgres.}:${READER_PASSWORD}@${SUPABASE_DB_HOST}:5432/postgres?sslmode=require\"" \
+     > .streamlit/secrets.toml
+```
+
+`.streamlit/secrets.toml` is ignored by git. Running the SQL file again sets a new password (update
+`secrets.toml` and the Cloud secret to match).
+
+### Run it locally
+
+Needs the `.venv` from part 6:
+
+```bash
+.venv/bin/pip install -r dashboard/requirements.txt
+.venv/bin/streamlit run dashboard/app.py
+```
+
+It opens at http://localhost:8501. Data is cached for an hour; press **R** in the page (or *⋮ → Rerun*,
+after *Clear cache*) to reload sooner.
+
+### Publish it on Streamlit Community Cloud
+
+1. Push the repository to GitHub (it can be private).
+2. Sign in at https://share.streamlit.io with GitHub and click **Create app → Deploy a public app from
+   GitHub**.
+3. Choose the repository and branch, and set **Main file path** to `dashboard/app.py`.
+4. Under **Advanced settings**, choose Python 3.12 and paste into **Secrets** the line from your local
+   `.streamlit/secrets.toml`:
+   ```toml
+   DASHBOARD_DATABASE_URL = "postgresql://dashboard_reader.<project-ref>:<password>@<pooler host>:5432/postgres?sslmode=require"
+   ```
+5. Click **Deploy**. It installs `dashboard/requirements.txt` (not the pipeline's `requirements.txt`) and uses
+   the light theme in `.streamlit/config.toml`. Every push to the branch redeploys it.
+
+Free apps go to sleep after a few days without visitors; the next visitor clicks *Yes, get this app back up*
+and waits about half a minute.
+
+### Metabase (optional, local only)
+
+Metabase still works for exploring the data on your own machine:
 
 ```bash
 docker run -d --name metabase --restart unless-stopped -p 3000:3000 \
@@ -99,24 +187,15 @@ docker run -d --name metabase --restart unless-stopped -p 3000:3000 \
   metabase/metabase
 ```
 
-Wait a minute, then open http://localhost:3000 and create your Metabase account. When it asks you to add
-data (or later under *Admin settings → Databases → Add database*), choose **PostgreSQL** and enter:
-
-| Field | Value |
-|---|---|
-| Host | `host.docker.internal` |
-| Port | `5433` |
-| Database name | `geip` |
-| Username | `postgres` |
-| Password | your `GEIP_DB_PASSWORD` |
-
-Build charts on the tables in the **`marts`** schema. They're the ready-to-chart tables the pipeline refreshes
-every week.
+Open http://localhost:3000, create an account and add a **PostgreSQL** database with host `SUPABASE_DB_HOST`,
+port `5432`, database `postgres`, user `SUPABASE_DB_USER`, password `SUPABASE_DB_PASSWORD` and SSL on. Build
+charts on the tables in the **`marts`** schema.
 
 ## 6. Local development (optional)
 
-Only needed if you want to change and run the pipeline code yourself, outside Airflow. It uses the same
-`geip-db` database, so keep the containers from part 3 running.
+Only needed if you want to change and run the pipeline code yourself, outside Airflow. The scripts and dbt
+write to the same Supabase database as Airflow; the tests use the local `geip-db` container, so keep the
+containers from part 3 running.
 
 ### Install
 
@@ -190,8 +269,17 @@ step. A `401` error instead means the key is wrong or not subscribed to the Time
 **`geip_refresh` never runs**
 It's still paused. Unpause it with the toggle next to its name in Airflow (part 4).
 
-**dbt or `ingest_wto.py`: `password authentication failed for user "postgres"`**
+**`ingest_wto` fails with `SUPABASE_DB_HOST ... not set`**
+The Supabase settings are missing from `.env` (part 2). Add them, run `docker compose up -d` so Airflow picks
+them up, and clear the failed step.
+
+**Supabase: `password authentication failed`, `Tenant or user not found`, or a timeout**
+- `SUPABASE_DB_USER` must include the project ref (`postgres.abcdefghijkl`), not just `postgres`.
+- `SUPABASE_DB_HOST` must be the *Session pooler* host, not `db.<ref>.supabase.co`.
+- The project may be paused after a week without activity: click **Restore** in the Supabase dashboard.
 - For dbt: you haven't run `set -a; . ./.env; set +a` in this terminal window.
+
+**Tests: `password authentication failed for user "postgres"`**
 - If you changed `GEIP_DB_PASSWORD` after the first `docker compose up`, the database still has the old one:
   Postgres only reads the password when the database is first created. Put the old password back, or change it
   inside the database:

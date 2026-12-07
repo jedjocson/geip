@@ -1,0 +1,6 @@
+# Dashboard only. Streamlit Community Cloud installs this file (it sits next to app.py),
+# not the pipeline's requirements.txt at the repo root.
+streamlit>=1.45
+altair>=5.4
+pandas>=2.2
+psycopg[binary]>=3.2

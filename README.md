@@ -2,7 +2,7 @@
 
 Project brief  •  Beginner-friendly  •  Zero additional infrastructure budget
 
-> **Getting started:** see [SETUP.md](SETUP.md) to install and run everything locally (Docker, Airflow, Metabase)
+> **Getting started:** see [SETUP.md](SETUP.md) to install and run everything locally (Docker, Airflow, Supabase, the Streamlit dashboard)
 > and for the development commands.
 
 ## The question
@@ -52,8 +52,10 @@ pipeline rather than a complex frontend.
   client-acquisition question. Clearly show units and reporting frequencies.
 
 ## Technology stack
-Python (requests) · PostgreSQL · dbt Core · Apache Airflow · Metabase OSS · pytest · Docker Compose.
-Constraint: public data and free, locally runnable tools; no paid cloud services.
+Python (requests) · PostgreSQL (Supabase, free plan) · dbt Core · Apache Airflow · Streamlit · pytest ·
+Docker Compose.
+Constraint: public data and free tools; no paid cloud services. The database is on Supabase's free plan so an
+online dashboard can read it; everything else runs locally.
 
 ## Scope
 - Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland and the UK.
@@ -99,7 +101,7 @@ Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
   indicator and observation models. The `indicator_units` seed gives the unit.
 - `core.*`: `country`, `indicator`, `observation` (current value for the selected countries and years) and
   `observation_history` (previous values when a newer download revises a number).
-- `marts.*`: the ready-to-chart tables Metabase reads (see [The question](#the-question)).
+- `marts.*`: the ready-to-chart tables the dashboard reads (see [The question](#the-question)).
 - Selection vars (`dbt/dbt_project.yml`): `countries` (default: every country in the data), `start_year`,
   `end_year`, `years` (window size, default 10; the window ends at the latest year in the data). Widening or
   narrowing the selection is a dbt rebuild, no reload.
@@ -111,20 +113,25 @@ Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
 
 dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the run.
 
-## Dashboards (Metabase)
+## Dashboard (Streamlit)
 
-Metabase (http://localhost:3000) reads the `marts` schema of the `geip` database. Setup:
-[SETUP.md, part 5](SETUP.md#5-dashboards-metabase).
+`dashboard/app.py` answers the question above on one page: a shortlist table (market size, growth, digital
+readiness, English speakers, freshness), market size against momentum, ranked bars, and trends with one
+country highlighted. Filters for countries and period sit above the charts; units and frequencies are in the
+captions. It reads `marts.*` in Supabase as `dashboard_reader`, a login that can only `SELECT` from `marts`
+(`migrations/003_dashboard_reader.sql`), and is published on Streamlit Community Cloud. Setup:
+[SETUP.md, part 5](SETUP.md#5-dashboard-streamlit).
 
 ## Scheduled refreshes (Airflow, Docker Compose)
 
-`docker compose up -d --build` starts `geip-db`, Airflow's metadata DB, `airflow-init`, the webserver
+`docker compose up -d --build` starts `geip-db` (the local test database), Airflow's metadata DB, `airflow-init`, the webserver
 (http://localhost:8080) and the scheduler. Setup: [SETUP.md, parts 2–4](SETUP.md#2-configure).
 
 The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_wto` → `ingest_wto` and `fetch_eurostat` → `ingest_eurostat` in parallel, then `dbt_build`.
 It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2005}` (dbt builds a wider window) or `{"force": true}` (reload raw downloads) to backfill.
-The data lives in the `geip-db` container, published on `localhost:5433`:
-`psql -h localhost -p 5433 -U postgres geip`. Containers restart with Docker, so make sure Docker starts at login.
+The data lives in Supabase (`SUPABASE_DB_*` in `.env`); every task connects through its session pooler with
+SSL: `psql "$DATABASE_URL"` after `set -a; . ./.env; set +a`. Containers restart with Docker, so make sure
+Docker starts at login.
 
 ## How the pipeline works
 
@@ -134,14 +141,14 @@ Every Monday morning the system automatically updates itself. Airflow runs one j
 flowchart LR
     A["1. Fetch<br/>Download the latest<br/>WTO and Eurostat data"] --> B["2. Load<br/>Store the download in<br/>the database as-is"]
     B --> C["3. Build and check<br/>Clean the data, build the<br/>report tables, run quality checks"]
-    C --> D[("Metabase<br/>dashboards")]
+    C --> D[("Streamlit<br/>dashboard")]
 ```
 
 | Step | What happens | Why it matters |
 |---|---|---|
 | **1. Fetch** (`fetch_wto`, `fetch_eurostat`) | Downloads the newest ICT services imports figures from the WTO and online-selling figures from Eurostat. | Gets us the latest published numbers. |
 | **2. Load** (`ingest_wto`, `ingest_eurostat`) | Copies each download into the database, untouched. Downloads whose data hasn't changed are skipped. | Keeps an exact record of what each source sent us, so any number can be traced back to its source download. |
-| **3. Build and check** (`dbt_build`) | Cleans the raw data, builds the ready-to-chart tables that Metabase reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
+| **3. Build and check** (`dbt_build`) | Cleans the raw data, builds the ready-to-chart tables that the dashboard reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
 
 **What this means for dashboard users**
 

@@ -10,3 +10,7 @@ dbt/target/
 dbt/logs/
 dbt/dbt_packages/
 dbt/.user.yml
+
+# Streamlit secrets (dashboard database URL)
+.streamlit/secrets.toml
+dashboard/.streamlit/secrets.toml

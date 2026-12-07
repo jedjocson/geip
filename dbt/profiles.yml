@@ -1,15 +1,17 @@
-# Connects to the same DB as ingest_wto.py.
-# Local:   set -a; . ./.env; set +a   (defaults: localhost:5433, password from GEIP_DB_PASSWORD)
-# Airflow: the compose file sets DBT_HOST=geip-db DBT_PORT=5432 DBT_PASSWORD.
+# Connects to the same DB as ingest_wto.py: the Supabase project in SUPABASE_DB_* (.env).
+# Local:   set -a; . ./.env; set +a   then dbt build
+# Airflow: docker-compose.yml passes the SUPABASE_DB_* variables through.
+# DBT_* variables override them; tests/dbt_runner.py uses that to point dbt at the local test DB.
 geip:
   target: dev
   outputs:
     dev:
       type: postgres
-      host: "{{ env_var('DBT_HOST', 'localhost') }}"
-      port: "{{ env_var('DBT_PORT', '5433') | as_number }}"
-      user: "{{ env_var('DBT_USER', 'postgres') }}"
-      password: "{{ env_var('DBT_PASSWORD', env_var('GEIP_DB_PASSWORD', 'password')) }}"
-      dbname: "{{ env_var('DBT_DBNAME', 'geip') }}"
+      host: "{{ env_var('DBT_HOST', env_var('SUPABASE_DB_HOST', 'localhost')) }}"
+      port: "{{ env_var('DBT_PORT', env_var('SUPABASE_DB_PORT', '5432')) | as_number }}"
+      user: "{{ env_var('DBT_USER', env_var('SUPABASE_DB_USER', 'postgres')) }}"
+      password: "{{ env_var('DBT_PASSWORD', env_var('SUPABASE_DB_PASSWORD', '')) }}"
+      dbname: "{{ env_var('DBT_DBNAME', env_var('SUPABASE_DB_NAME', 'postgres')) }}"
+      sslmode: "{{ env_var('DBT_SSLMODE', 'require') }}"
       schema: dbt
       threads: 4

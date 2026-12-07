@@ -1,0 +1,293 @@
+"""GEIP dashboard: which countries should we target for client acquisition?
+
+Reads the dbt marts in Supabase (read-only role, see migrations/003_dashboard_reader.sql) and
+filters them in memory: the marts are a few hundred rows.
+
+    streamlit run dashboard/app.py
+
+Connection: DASHBOARD_DATABASE_URL from Streamlit secrets (.streamlit/secrets.toml locally, the
+app's Secrets on Streamlit Community Cloud), else the environment, else DATABASE_URL in .env.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import altair as alt
+import pandas as pd
+import psycopg
+import streamlit as st
+
+IMPORTS = "WTO.BAT_BV_M.SI"
+SELLING = "ESTAT.I_IUSELL.IND_TOTAL.PC_IND"
+ENGLISH = "EB.ENGLISH.TOTAL.PC_RESP"
+
+HIGHLIGHT = "#257de0"  # categorical slot 1; every single-series mark uses it
+# The theme is pinned to light in .streamlit/config.toml, so these are light-surface steps.
+MUTED = "#c2c2c2"  # context lines
+INK = "#191919"  # direct labels
+RULE = "#9c9c9c"  # median rules
+
+st.set_page_config(page_title="GEIP: where to look for clients", page_icon="🌍", layout="wide")
+
+
+# --- data --------------------------------------------------------------------------------------
+
+def database_url() -> str:
+    try:
+        if "DASHBOARD_DATABASE_URL" in st.secrets:
+            return st.secrets["DASHBOARD_DATABASE_URL"]
+    except FileNotFoundError:  # no secrets.toml at all
+        pass
+    if url := os.environ.get("DASHBOARD_DATABASE_URL") or os.environ.get("DATABASE_URL"):
+        return url
+    try:
+        from dotenv import dotenv_values
+
+        env = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
+        if url := env.get("DASHBOARD_DATABASE_URL") or env.get("DATABASE_URL"):
+            return url
+    except ImportError:
+        pass
+    st.error("No database configured: set DASHBOARD_DATABASE_URL in .streamlit/secrets.toml (see SETUP.md).")
+    st.stop()
+
+
+@st.cache_data(ttl=3600, show_spinner="Loading data…")
+def load() -> tuple[pd.DataFrame, pd.DataFrame]:
+    with psycopg.connect(database_url(), connect_timeout=15) as conn:
+        def frame(sql: str) -> pd.DataFrame:
+            cur = conn.execute(sql)
+            return pd.DataFrame(cur.fetchall(), columns=[c.name for c in cur.description])
+
+        long = frame("""
+            select country_code, country_name, indicator_code, indicator_name, unit, frequency,
+                   year, value, yoy_pct_change, updated_at
+            from marts.mart_indicator_by_country_year
+        """)
+        latest = frame("""
+            select country_code, indicator_code, year, value, yoy_pct_change, years_behind
+            from marts.mart_indicator_latest
+        """)
+    long["value"] = long["value"].astype(float)
+    latest["value"] = latest["value"].astype(float)
+    return long, latest
+
+
+def cagr(series: pd.DataFrame) -> float | None:
+    """Average yearly growth between the first and last year present in `series` (year, value)."""
+    s = series.dropna().sort_values("year")
+    if len(s) < 2 or s["value"].iloc[0] <= 0:
+        return None
+    years = s["year"].iloc[-1] - s["year"].iloc[0]
+    return (s["value"].iloc[-1] / s["value"].iloc[0]) ** (1 / years) - 1
+
+
+# --- charts ------------------------------------------------------------------------------------
+
+def trend_chart(df: pd.DataFrame, focus: str, y_title: str, y_format: str) -> alt.Chart:
+    """All countries as thin muted lines; the focus country in the highlight color, labelled."""
+    muted = MUTED
+    base = alt.Chart(df).encode(
+        x=alt.X("year:O", title=None, axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("y:Q", title=y_title, axis=alt.Axis(format=y_format, grid=True)),
+        detail="country_name:N",
+    )
+    others = base.transform_filter(alt.datum.country_name != focus).mark_line(strokeWidth=1.5, color=muted)
+    main = base.transform_filter(alt.datum.country_name == focus).mark_line(strokeWidth=2.5, color=HIGHLIGHT)
+    hover = alt.selection_point(on="pointerover", nearest=True, fields=["year", "country_name"], empty=False)
+    points = base.mark_circle(size=90, opacity=0).encode(
+        tooltip=[
+            alt.Tooltip("country_name:N", title="Country"),
+            alt.Tooltip("year:O", title="Year"),
+            alt.Tooltip("y:Q", title=y_title, format=y_format),
+        ]
+    ).add_params(hover)
+    dot = base.mark_circle(size=70).encode(
+        color=alt.condition(alt.datum.country_name == focus, alt.value(HIGHLIGHT), alt.value(muted))
+    ).transform_filter(hover)
+    end = df[df["country_name"] == focus].sort_values("year").tail(1)
+    label = alt.Chart(end).mark_text(align="left", dx=6, fontWeight="bold", color=INK).encode(
+        x="year:O", y="y:Q", text="country_name:N"
+    )
+    return (others + main + points + dot + label).properties(height=340)
+
+
+def ranked_bars(df: pd.DataFrame, x: str, x_title: str, x_format: str, tooltip_extra: list) -> alt.Chart:
+    return alt.Chart(df).mark_bar(color=HIGHLIGHT, cornerRadiusEnd=4, height={"band": 0.7}).encode(
+        y=alt.Y("country_name:N", sort="-x", title=None),
+        x=alt.X(f"{x}:Q", title=x_title, axis=alt.Axis(format=x_format)),
+        tooltip=[alt.Tooltip("country_name:N", title="Country"),
+                 alt.Tooltip(f"{x}:Q", title=x_title, format=",.1f"), *tooltip_extra],
+    ).properties(height=34 * len(df) + 20)
+
+
+# --- page --------------------------------------------------------------------------------------
+
+long, latest = load()
+imports_all = long[long["indicator_code"] == IMPORTS]
+names = imports_all.drop_duplicates("country_code").set_index("country_code")["country_name"].sort_values()
+unit_of = long.drop_duplicates("indicator_code").set_index("indicator_code")[["unit", "frequency"]]
+
+st.title("Which countries should we target for client acquisition?")
+st.markdown(
+    "Countries that already buy a lot of **telecommunications, computer and information services** from "
+    "abroad have buyers used to foreign providers; fast growth means a market that is opening up. "
+    "Treat the ranking as a shortlist to investigate, not a decision."
+)
+
+years = sorted(imports_all["year"].unique())
+f1, f2, f3 = st.columns([3, 2, 1.4])
+picked = f1.multiselect(
+    "Countries", options=list(names.index), default=list(names.index), format_func=names.get,
+)
+y0, y1 = f2.select_slider("Period", options=years, value=(years[0], years[-1]))
+focus = f3.selectbox(
+    "Highlight in trends", options=[names[c] for c in picked] or list(names),
+)
+if not picked:
+    st.info("Pick at least one country.")
+    st.stop()
+if y0 == y1:
+    st.info("Pick a period of at least two years to see growth.")
+
+in_scope = long[long["country_code"].isin(picked)]
+in_period = in_scope[in_scope["year"].between(y0, y1)]
+
+# Shortlist: one row per country, as of the end of the selected period.
+rows = []
+for code in picked:
+    imp = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == IMPORTS)]
+    sell = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == SELLING)]
+    eng = in_scope[(in_scope["country_code"] == code) & (in_scope["indicator_code"] == ENGLISH)]
+    last_imp = imp.sort_values("year").tail(1)
+    last_sell = sell.sort_values("year").tail(1)
+    rows.append({
+        "country_name": names[code],
+        "imports_bn": last_imp["value"].iloc[0] / 1e9 if len(last_imp) else None,
+        "imports_year": int(last_imp["year"].iloc[0]) if len(last_imp) else None,
+        "growth_pa": cagr(imp[["year", "value"]]),
+        "last_yoy": last_imp["yoy_pct_change"].iloc[0] if len(last_imp) else None,
+        "selling_pct": last_sell["value"].iloc[0] if len(last_sell) else None,
+        "selling_year": int(last_sell["year"].iloc[0]) if len(last_sell) else None,
+        "english_pct": eng["value"].iloc[0] if len(eng) else None,
+        "years_behind": int(y1 - last_imp["year"].iloc[0]) if len(last_imp) else None,
+    })
+short = pd.DataFrame(rows).sort_values("imports_bn", ascending=False, na_position="last")
+for c in ("growth_pa", "last_yoy"):  # fractions -> percent for display
+    short[c] = pd.to_numeric(short[c]) * 100
+
+top = short.dropna(subset=["imports_bn"]).head(1)
+fastest = short.dropna(subset=["growth_pa"]).sort_values("growth_pa", ascending=False).head(1)
+k1, k2, k3 = st.columns(3)
+if len(top):
+    k1.metric(f"Largest market, {int(top['imports_year'].iloc[0])}", top["country_name"].iloc[0],
+              f"US$ {top['imports_bn'].iloc[0]:,.1f} bn of ICT services imports", delta_color="off", delta_arrow="off")
+if len(fastest):
+    k2.metric(f"Fastest growing, {y0}–{y1}", fastest["country_name"].iloc[0],
+              f"{fastest['growth_pa'].iloc[0]:+.1f}% a year", delta_color="off", delta_arrow="off")
+k3.metric("Countries compared", len(picked), f"{y0}–{y1}", delta_color="off", delta_arrow="off")
+
+st.subheader("Shortlist")
+st.caption(
+    f"Latest values within {y0}–{y1}. Growth is the average yearly change in ICT services imports between "
+    "the first and last year in the period. Click a column header to sort."
+)
+st.dataframe(
+    short,
+    hide_index=True,
+    width="stretch",
+    column_config={
+        "country_name": st.column_config.TextColumn("Country"),
+        "imports_bn": st.column_config.NumberColumn("ICT imports (US$ bn)", format="%.1f",
+                                                    help="Market size: imports of ICT services from the world, current US$"),
+        "imports_year": st.column_config.NumberColumn("Year", format="%d"),
+        "growth_pa": st.column_config.NumberColumn("Growth / yr", format="%+.1f%%",
+                                                   help="Momentum: compound annual growth over the period"),
+        "last_yoy": st.column_config.NumberColumn("Last YoY", format="%+.1f%%"),
+        "selling_pct": st.column_config.ProgressColumn("Sell online (%)", format="%.0f%%", min_value=0, max_value=100,
+                                                       help="Digital readiness: % of individuals who sold goods or services online (Eurostat)"),
+        "selling_year": st.column_config.NumberColumn("Year ", format="%d"),
+        "english_pct": st.column_config.ProgressColumn("Speak English (%)", format="%.0f%%", min_value=0, max_value=100,
+                                                       help="Special Eurobarometer 540 (2023); EU countries only"),
+        "years_behind": st.column_config.NumberColumn("Years behind", format="%d",
+                                                      help="Freshness: end of period minus the latest year with data"),
+    },
+)
+
+st.subheader("Size against momentum")
+st.caption("Top right: big markets that are still growing fast. The grey lines mark the medians of the countries shown.")
+sc = short.dropna(subset=["imports_bn", "growth_pa"])
+if len(sc):
+    pts = alt.Chart(sc).mark_circle(size=120, color=HIGHLIGHT, opacity=0.9).encode(
+        x=alt.X("imports_bn:Q", title="ICT services imports, latest (US$ bn, log scale)",
+                scale=alt.Scale(type="log", nice=False, padding=20),
+                axis=alt.Axis(values=[5, 10, 15, 20, 30, 40, 60, 80, 100], format=",.0f")),
+        y=alt.Y("growth_pa:Q", title=f"Average growth per year, {y0}–{y1} (%)"),
+        tooltip=[alt.Tooltip("country_name:N", title="Country"),
+                 alt.Tooltip("imports_bn:Q", title="US$ bn", format=",.1f"),
+                 alt.Tooltip("growth_pa:Q", title="Growth / yr (%)", format="+.1f"),
+                 alt.Tooltip("selling_pct:Q", title="Sell online (%)", format=".0f")],
+    )
+    labels = alt.Chart(sc).mark_text(align="left", dx=9, color=INK).encode(x="imports_bn:Q", y="growth_pa:Q", text="country_name:N")
+    rule_color = RULE
+    vrule = alt.Chart(pd.DataFrame({"x": [sc["imports_bn"].median()]})).mark_rule(color=rule_color).encode(x="x:Q")
+    hrule = alt.Chart(pd.DataFrame({"y": [sc["growth_pa"].median()]})).mark_rule(color=rule_color).encode(y="y:Q")
+    st.altair_chart((vrule + hrule + pts + labels).properties(height=420), width="stretch")
+
+c1, c2 = st.columns(2)
+with c1:
+    st.subheader("Market size")
+    st.caption(f"ICT services imports at each country's latest year up to {y1}, {unit_of.loc[IMPORTS, 'unit']}, "
+               f"{unit_of.loc[IMPORTS, 'frequency']}.")
+    d = short.dropna(subset=["imports_bn"])
+    st.altair_chart(ranked_bars(d, "imports_bn", "US$ bn", ",.0f",
+                                [alt.Tooltip("imports_year:O", title="Year")]), width="stretch")
+with c2:
+    st.subheader("Digital readiness")
+    st.caption(f"Individuals who sold goods or services online, latest year up to {y1}, "
+               f"{unit_of.loc[SELLING, 'unit']}, {unit_of.loc[SELLING, 'frequency']}.")
+    d = short.dropna(subset=["selling_pct"])
+    st.altair_chart(ranked_bars(d, "selling_pct", "% of individuals", ".0f",
+                                [alt.Tooltip("selling_year:O", title="Year")]), width="stretch")
+
+st.subheader("Momentum")
+indexed = st.toggle(f"Index to {y0} = 100 (compare growth rather than size)", value=True)
+imp = in_period[in_period["indicator_code"] == IMPORTS][["country_name", "year", "value"]].copy()
+if indexed:
+    base = imp[imp["year"] == y0].set_index("country_name")["value"]
+    imp["y"] = imp["value"] / imp["country_name"].map(base) * 100
+    imp = imp.dropna(subset=["y"])
+    st.altair_chart(trend_chart(imp, focus, f"ICT imports, {y0} = 100", ",.0f"), width="stretch")
+else:
+    imp["y"] = imp["value"] / 1e9
+    st.altair_chart(trend_chart(imp, focus, "ICT imports (US$ bn)", ",.1f"), width="stretch")
+
+st.subheader("Selling online over time")
+sell = in_period[in_period["indicator_code"] == SELLING][["country_name", "year", "value"]].copy()
+sell["y"] = sell["value"]
+if len(sell):
+    st.altair_chart(trend_chart(sell, focus, "% of individuals", ".0f"), width="stretch")
+st.caption("Eurostat skips some years for some countries; gaps are drawn as straight lines between surveys.")
+
+with st.expander("About the data"):
+    loaded = long["updated_at"].dropna().max()
+    st.markdown(f"""
+- **ICT services imports**: WTO Balanced Trade in Services (BaTiS), indicator `BAT_BV_M`, category
+  *telecommunications, computer and information services*, partner World. {unit_of.loc[IMPORTS, 'unit']}, annual.
+- **Selling online**: Eurostat `tin00098`, individuals who used the internet to sell goods or services,
+  % of all individuals, annual.
+- **Speak English**: Special Eurobarometer 540 (2023), % of respondents who speak English as mother tongue or
+  another language. EU countries only, so Norway, Switzerland and the UK have no value.
+- **What the data doesn't say**: imports measure cross-border purchases only, not a country's whole ICT market,
+  and nothing about competition, regulation or how easy a market is to sell into.
+- Last refreshed: {loaded:%Y-%m-%d %H:%M} UTC. Refreshed weekly by the pipeline (Airflow → dbt).
+""" if pd.notna(loaded) else "No refresh timestamp available.")
+    fresh = latest[latest["country_code"].isin(picked)].merge(
+        names.rename("country_name"), left_on="country_code", right_index=True)
+    fresh = fresh.pivot_table(index="country_name", columns="indicator_code", values="year", aggfunc="max")
+    fresh = fresh.rename(columns={IMPORTS: "ICT imports", SELLING: "Selling online", ENGLISH: "Speak English"})
+    st.markdown("Latest year available per series:")
+    st.dataframe(fresh[[c for c in ("ICT imports", "Selling online", "Speak English") if c in fresh]],
+                 width="stretch")
