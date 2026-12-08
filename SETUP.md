@@ -1,32 +1,27 @@
 # Setup guide
 
-This guide takes you from a fresh Mac to working dashboards. Follow parts 1–5 in order. Part 6 is only for
-people who want to change the pipeline code. For what the pipeline does, see
+This guide takes you from a fresh Mac to a running pipeline and dashboard. Follow parts 1–5 in order. Part 6
+is only for people who want to change the pipeline code. For what the pipeline does, see
 [How the pipeline works](README.md#how-the-pipeline-works) in the README.
 
-The project data lives in a free Supabase Postgres database, so the online dashboard can read it. Airflow
-runs locally in Docker. Nothing needs a paid service.
+Nothing runs on your machine once it's set up, and nothing needs a paid service:
 
 | What | Where | Used for |
 |---|---|---|
 | Supabase (PostgreSQL) | `<region>.pooler.supabase.com` | The project's data |
-| Airflow | http://localhost:8080 | Runs the weekly refresh (fetch → load → dbt) |
-| `geip-db` (PostgreSQL) | `localhost:5433` | Only the throwaway `geip_test` database for the tests (part 6) |
-| Streamlit dashboard | http://localhost:8501, then Streamlit Community Cloud | The dashboard (part 5) |
+| GitHub Actions | the repository's **Actions** tab | Runs the weekly refresh (fetch → load → dbt) |
+| Streamlit dashboard | Streamlit Community Cloud (http://localhost:8501 locally) | The dashboard (part 5) |
+| `geip-db` (PostgreSQL in Docker) | `localhost:5433` | Only the throwaway `geip_test` database for the tests (part 6) |
 
 ## 1. What you need first
 
-- **Docker Desktop** ([download](https://www.docker.com/products/docker-desktop/)). Open it once, then in
-  *Settings → General* turn on **Start Docker Desktop when you sign in**. The containers only run (and the
-  Monday refresh only happens) while Docker is running.
+- **A GitHub account** with the repository in it (your own copy, or write access to this one). The refresh
+  runs there.
 - **git**, to clone the repository. Running `git --version` in Terminal offers to install it if it's missing.
-- Only for part 6: **Python 3.12** (for example `brew install python@3.12`).
-
-Check Docker works:
-
-```bash
-docker compose version
-```
+- **psql** and the **GitHub CLI**, for parts 3–5: `brew install libpq gh`, then `brew link --force libpq` and
+  `gh auth login`.
+- Only for part 6: **Python 3.12** (`brew install python@3.12`) and **Docker Desktop**
+  ([download](https://www.docker.com/products/docker-desktop/)) for the test database.
 
 ## 2. Configure
 
@@ -44,26 +39,24 @@ cp .env.example .env
    database password, use **letters and digits only** (the *Generate a password* button can add symbols;
    regenerate until it doesn't). Save the password: you'll need it below. Pick the region closest to you.
 2. Once the project is ready, click **Connect** at the top of the dashboard and choose **Session pooler**.
-   (Not *Direct connection*: it only works over IPv6, which Docker and many networks don't have.)
+   (Not *Direct connection*: it only works over IPv6, which GitHub Actions and many networks don't have.)
    It shows a URL like
    `postgresql://postgres.abcdefghijkl:[YOUR-PASSWORD]@aws-0-eu-central-1.pooler.supabase.com:5432/postgres`.
 
-The free plan pauses a project after a week without activity. The weekly refresh (part 4) keeps it awake;
+The free plan pauses a project after a week without activity. The weekly refresh keeps it awake;
 if it ever pauses, click **Restore** in the Supabase dashboard.
 
 ### Fill in `.env`
 
-Open `.env` in an editor and replace each `<...>` value:
+`.env` holds the same settings for running things from your own machine (parts 3, 5 and 6). Open it in an
+editor and replace each `<...>` value:
 
 | Setting | What to put |
 |---|---|
 | `SUPABASE_DB_HOST` | The host from the Session pooler URL, e.g. `aws-0-eu-central-1.pooler.supabase.com` |
 | `SUPABASE_DB_USER` | The user from that URL, `postgres.` followed by your project ref, e.g. `postgres.abcdefghijkl` |
 | `SUPABASE_DB_PASSWORD` | The database password from step 1 |
-| `GEIP_DB_PASSWORD` | A password you choose for the local test database. **Letters and digits only.** It's pasted into a connection URL, where symbols such as `@` or `/` would break it. |
-| `AIRFLOW_FERNET_KEY` | The output of `openssl rand -base64 32 \| tr '+/' '-_'` |
-| `AIRFLOW_SECRET_KEY` | The output of `openssl rand -hex 32` |
-| `AIRFLOW_ADMIN_PASSWORD` | A password you choose for logging in to Airflow. The username is `AIRFLOW_ADMIN_USER` (`admin`). |
+| `GEIP_DB_PASSWORD` | Only for the tests (part 6): a password you choose for the local test database. **Letters and digits only.** |
 | `WTO_API_KEY` | Your WTO API key. Sign up at https://apiportal.wto.org, subscribe to the Timeseries API, and copy the primary key from https://apiportal.wto.org/profile. Required: without it the refresh fails at its first step. |
 
 Leave the other settings (`SUPABASE_DB_PORT`, `SUPABASE_DB_NAME`, `DATABASE_URL`, `TEST_DATABASE_URL`) as
@@ -71,33 +64,28 @@ they are; the URLs are built from the values above.
 
 `.env` is ignored by git, so your passwords stay on your machine.
 
-## 3. Start everything
+## 3. Give GitHub Actions the secrets
+
+The refresh runs on GitHub, so it needs the WTO key and the Supabase login as **repository secrets**. GitHub
+stores them encrypted and hides them in the run logs. From the repository folder:
 
 ```bash
-docker compose up -d --build
+set -a; . ./.env; set +a
+printf %s "$WTO_API_KEY"          | gh secret set WTO_API_KEY
+printf %s "$SUPABASE_DB_HOST"     | gh secret set SUPABASE_DB_HOST
+printf %s "$SUPABASE_DB_USER"     | gh secret set SUPABASE_DB_USER
+printf %s "$SUPABASE_DB_PASSWORD" | gh secret set SUPABASE_DB_PASSWORD
+gh secret list
 ```
 
-The first run builds the Airflow image and takes a few minutes. It starts the local test database, Airflow's
-own database, a one-off `airflow-init` job (sets up Airflow and creates your admin user), the Airflow webserver and
-the scheduler.
-
-Check it worked:
-
-```bash
-docker compose ps
-```
-
-`geip-db`, `airflow-db`, `airflow-webserver` and `airflow-scheduler` should show as running (the webserver
-may say `health: starting` for up to a minute). `airflow-init` is meant to have exited. If anything else is
-missing, see [Troubleshooting](#7-troubleshooting).
-
-All containers restart automatically whenever Docker starts, so you only need this step once.
+Or add them by hand under *Settings → Secrets and variables → Actions → New repository secret*. If you change
+one of these values later, update the secret too.
 
 ## 4. Load the data for the first time
 
 > **Already ran the pipeline before the move to Supabase?** Copy the local data across instead of starting
-> fresh, so the history of earlier downloads (and the revisions they record) comes with it. With the
-> containers up and part 6's `.venv` installed:
+> fresh, so the history of earlier downloads (and the revisions they record) comes with it. With the old
+> `geip-db` container running (`docker compose up -d`) and part 6's `.venv` installed:
 >
 > ```bash
 > bash migrations/002_copy_to_supabase.sh
@@ -106,13 +94,16 @@ All containers restart automatically whenever Docker starts, so you only need th
 > It copies the `raw` tables, checks the row counts match and runs `dbt build` in Supabase. Then continue
 > with step 1 below; the refresh will skip downloads that are already loaded.
 
-1. Open http://localhost:8080 and log in with `admin` and your `AIRFLOW_ADMIN_PASSWORD`.
-2. Find the `geip_refresh` job. It starts **paused**: click the toggle on the left to unpause it. From now
-   on it runs by itself every Monday at 06:00 UTC.
-3. Don't wait for Monday: click the **▶ (Trigger DAG)** button on the right to run it now.
-4. Click `geip_refresh` to watch it. After a few minutes the five steps (`fetch_wto`, `ingest_wto`,
-   `fetch_eurostat`, `ingest_eurostat`, `dbt_build`) should all be green. A red step means something failed. See
-   [What to do if something looks wrong](README.md#how-the-pipeline-works).
+The workflow lives in `.github/workflows/refresh.yml`. GitHub only schedules it, and only shows its **Run
+workflow** button, once it's on the repository's default branch (`main`).
+
+1. Open the repository on GitHub and click **Actions → Weekly refresh**. From now on it runs by itself every
+   Monday at 06:00 UTC.
+2. Don't wait for Monday: click **Run workflow**, keep the branch as `main` and click the green button. (Or
+   run `gh workflow run refresh.yml`.)
+3. Click the run to watch it. After a few minutes the three jobs (`load (wto)`, `load (eurostat)`,
+   `dbt-build`) should all have green ticks. A red cross means something failed: click the job to see its log,
+   and see [What to do if something looks wrong](README.md#how-the-pipeline-works).
 
 The data is now in Supabase. Browse it in the Supabase dashboard (*Table Editor*, then pick the `marts`
 schema), or with `psql` (needs `psql`, for example from `brew install libpq`):
@@ -193,9 +184,8 @@ charts on the tables in the **`marts`** schema.
 
 ## 6. Local development (optional)
 
-Only needed if you want to change and run the pipeline code yourself, outside Airflow. The scripts and dbt
-write to the same Supabase database as Airflow; the tests use the local `geip-db` container, so keep the
-containers from part 3 running.
+Only needed if you want to change and run the pipeline code yourself. The scripts and dbt write to the same
+Supabase database as the weekly refresh; the tests use a local Postgres container instead.
 
 ### Install
 
@@ -233,12 +223,16 @@ for what ingest ([WTO](README.md#ingestion-wto-api), [Eurostat](README.md#ingest
 
 ### Run the tests
 
-The database tests delete and recreate schemas, so they use a separate, throwaway `geip_test` database in the
-same container. Create it once:
+The database tests delete and recreate schemas, so they never touch Supabase: they use a throwaway
+`geip_test` database in a local Postgres container. With Docker Desktop running, start it and create the
+database once:
 
 ```bash
+docker compose up -d
 docker compose exec geip-db createdb -U postgres geip_test
 ```
+
+The container restarts whenever Docker starts.
 
 Then:
 
@@ -250,38 +244,33 @@ Without `geip_test` the database tests are skipped, not failed.
 
 ## 7. Troubleshooting
 
-**`Cannot connect to the Docker daemon` / `docker: command not found`**
-Docker Desktop isn't running (or isn't installed). Open it, wait until it says it's running, and try again.
+**No *Run workflow* button, or the refresh never runs on Mondays**
+GitHub only runs scheduled workflows, and only offers *Run workflow*, for workflows on the default branch
+(`main`). Merge `.github/workflows/refresh.yml` into `main`. In a public repository GitHub also turns schedules
+off after 60 days without any commits; re-enable it with **Enable workflow** on the *Weekly refresh* page.
 
-**`port is already allocated` / `address already in use`**
-Something else is using port 5433, 8080 or 3000. Find it with `lsof -i :5433` (use the port from the error) and
-stop it, or stop the old container with `docker ps` and `docker stop <name>`.
+**A job fails at *Check secrets* with `Missing repository secrets`**
+Add the secrets it names (part 3), then click **Re-run failed jobs**.
 
-**`airflow-init` exited with an error, or the webserver and scheduler never start**
-Usually a `<...>` placeholder is still in `.env`, or a value is missing (the error names it, e.g.
-`set AIRFLOW_FERNET_KEY in .env`). See the details with `docker compose logs airflow-init`, fix `.env`, then run
-`docker compose up -d` again.
-
-**`fetch_wto` fails with `WTO_API_KEY is not set`**
-Add your key to `.env` (part 2), then run `docker compose up -d` so Airflow picks it up, and clear the failed
-step. A `401` error instead means the key is wrong or not subscribed to the Timeseries API.
-
-**`geip_refresh` never runs**
-It's still paused. Unpause it with the toggle next to its name in Airflow (part 4).
-
-**`ingest_wto` fails with `SUPABASE_DB_HOST ... not set`**
-The Supabase settings are missing from `.env` (part 2). Add them, run `docker compose up -d` so Airflow picks
-them up, and clear the failed step.
+**`load (wto)` fails at *Fetch* with `WTO_API_KEY is not set` or a `401`**
+The `WTO_API_KEY` secret is missing, wrong or not subscribed to the Timeseries API. Fix it (part 3) and re-run.
 
 **Supabase: `password authentication failed`, `Tenant or user not found`, or a timeout**
 - `SUPABASE_DB_USER` must include the project ref (`postgres.abcdefghijkl`), not just `postgres`.
 - `SUPABASE_DB_HOST` must be the *Session pooler* host, not `db.<ref>.supabase.co`.
 - The project may be paused after a week without activity: click **Restore** in the Supabase dashboard.
-- For dbt: you haven't run `set -a; . ./.env; set +a` in this terminal window.
+- Check the repository secrets match `.env` (part 3).
+- For dbt on your machine: you haven't run `set -a; . ./.env; set +a` in this terminal window.
+
+**`Cannot connect to the Docker daemon` / `docker: command not found` (tests only)**
+Docker Desktop isn't running (or isn't installed). Open it, wait until it says it's running, and try again.
+
+**`port is already allocated` / `address already in use` (tests only)**
+Something else is using port 5433. Find it with `lsof -i :5433` and stop it, or stop the old container with
+`docker ps` and `docker stop <name>`.
 
 **Tests: `password authentication failed for user "postgres"`**
-- If you changed `GEIP_DB_PASSWORD` after the first `docker compose up`, the database still has the old one:
-  Postgres only reads the password when the database is first created. Put the old password back, or change it
-  inside the database:
-  `docker compose exec geip-db psql -U postgres -c "ALTER USER postgres PASSWORD '<new password>'"`,
-  then `docker compose up -d` so Airflow picks up the new password from `.env`.
+If you changed `GEIP_DB_PASSWORD` after the first `docker compose up`, the database still has the old one:
+Postgres only reads the password when the database is first created. Put the old password back, or change it
+inside the database:
+`docker compose exec geip-db psql -U postgres -c "ALTER USER postgres PASSWORD '<new password>'"`.

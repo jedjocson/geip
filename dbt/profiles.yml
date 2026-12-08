@@ -1,6 +1,6 @@
 # Connects to the same DB as ingest_wto.py: the Supabase project in SUPABASE_DB_* (.env).
 # Local:   set -a; . ./.env; set +a   then dbt build
-# Airflow: docker-compose.yml passes the SUPABASE_DB_* variables through.
+# GitHub Actions: .github/workflows/refresh.yml sets SUPABASE_DB_* from repository secrets.
 # DBT_* variables override them; tests/dbt_runner.py uses that to point dbt at the local test DB.
 geip:
   target: dev

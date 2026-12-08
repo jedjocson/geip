@@ -282,7 +282,7 @@ with st.expander("About the data"):
   another language. EU countries only, so Norway, Switzerland and the UK have no value.
 - **What the data doesn't say**: imports measure cross-border purchases only, not a country's whole ICT market,
   and nothing about competition, regulation or how easy a market is to sell into.
-- Last refreshed: {loaded:%Y-%m-%d %H:%M} UTC. Refreshed weekly by the pipeline (Airflow → dbt).
+- Last refreshed: {loaded:%Y-%m-%d %H:%M} UTC. Refreshed weekly by the pipeline (GitHub Actions → dbt).
 """ if pd.notna(loaded) else "No refresh timestamp available.")
     fresh = latest[latest["country_code"].isin(picked)].merge(
         names.rename("country_name"), left_on="country_code", right_index=True)

@@ -1,7 +1,7 @@
 -- Global Economic Intelligence Platform: raw storage for WTO Timeseries API and Eurostat ingestion.
 -- Safe to run repeatedly. The staging, core and marts schemas are built by dbt (see dbt/).
 
--- ingest_wto.py and ingest_eurostat.py may both apply this file at once (parallel Airflow tasks);
+-- ingest_wto.py and ingest_eurostat.py may both apply this file at once (parallel workflow jobs);
 -- concurrent CREATE ... IF NOT EXISTS can still collide, so take a lock held until commit.
 SELECT pg_advisory_xact_lock(hashtext('geip.schema.sql'));
 

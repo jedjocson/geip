@@ -2,7 +2,7 @@
 
 Project brief  •  Beginner-friendly  •  Zero additional infrastructure budget
 
-> **Getting started:** see [SETUP.md](SETUP.md) to install and run everything locally (Docker, Airflow, Supabase, the Streamlit dashboard)
+> **Getting started:** see [SETUP.md](SETUP.md) to set everything up (Supabase, GitHub Actions, the Streamlit dashboard)
 > and for the development commands.
 
 ## The question
@@ -52,8 +52,8 @@ pipeline rather than a complex frontend.
   client-acquisition question. Clearly show units and reporting frequencies.
 
 ## Technology stack
-Python (requests) · PostgreSQL (Supabase, free plan) · dbt Core · Apache Airflow · Streamlit · pytest ·
-Docker Compose.
+Python (requests) · PostgreSQL (Supabase, free plan) · dbt Core · GitHub Actions · Streamlit · pytest ·
+Docker Compose (local test database only).
 Constraint: public data and free tools; no paid cloud services. The database is on Supabase's free plan so an
 online dashboard can read it; everything else runs locally.
 
@@ -111,7 +111,7 @@ Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
   trillion, every WTO economy maps to ISO3, WTO units are million US$, every Eurostat geo maps to ISO3,
   Eurostat percentages are between 0 and 100.
 
-dbt runs as the last step of the `geip_refresh` DAG; a failing test fails the run.
+dbt runs as the last job of the weekly refresh workflow; a failing test fails the run.
 
 ## Dashboard (Streamlit)
 
@@ -122,20 +122,21 @@ captions. It reads `marts.*` in Supabase as `dashboard_reader`, a login that can
 (`migrations/003_dashboard_reader.sql`), and is published on Streamlit Community Cloud. Setup:
 [SETUP.md, part 5](SETUP.md#5-dashboard-streamlit).
 
-## Scheduled refreshes (Airflow, Docker Compose)
+## Scheduled refreshes (GitHub Actions)
 
-`docker compose up -d --build` starts `geip-db` (the local test database), Airflow's metadata DB, `airflow-init`, the webserver
-(http://localhost:8080) and the scheduler. Setup: [SETUP.md, parts 2–4](SETUP.md#2-configure).
+`.github/workflows/refresh.yml` runs Mondays 06:00 UTC: `load (wto)` (`fetch_wto.py` → `ingest_wto.py`) and
+`load (eurostat)` (`fetch_eurostat.py` → `ingest_eurostat.py`) in parallel, then `dbt-build` once both
+succeeded. One run at a time. Run it by hand from the **Actions** tab (*Run workflow*) or with
+`gh workflow run refresh.yml`; the `start_year` input (e.g. `2005`, dbt builds a wider window) and the `force`
+checkbox (reload raw downloads) backfill. It reads the WTO key and the Supabase login from repository secrets.
+Setup: [SETUP.md, parts 2–4](SETUP.md#2-configure).
 
-The `geip_refresh` DAG (`dags/geip_refresh.py`) runs Mondays 06:00 UTC: `fetch_wto` → `ingest_wto` and `fetch_eurostat` → `ingest_eurostat` in parallel, then `dbt_build`.
-It starts paused; unpause it in the UI. Trigger it with config `{"start_year": 2005}` (dbt builds a wider window) or `{"force": true}` (reload raw downloads) to backfill.
-The data lives in Supabase (`SUPABASE_DB_*` in `.env`); every task connects through its session pooler with
-SSL: `psql "$DATABASE_URL"` after `set -a; . ./.env; set +a`. Containers restart with Docker, so make sure
-Docker starts at login.
+The data lives in Supabase (`SUPABASE_DB_*` in `.env`); every job connects through its session pooler with
+SSL. To query it from your machine: `psql "$DATABASE_URL"` after `set -a; . ./.env; set +a`.
 
 ## How the pipeline works
 
-Every Monday morning the system automatically updates itself. Airflow runs one job, named `geip_refresh`, made of three steps, run for each source (WTO and Eurostat) side by side. Each step starts only when the one before it has finished without problems; the build waits for both sources.
+Every Monday morning the system automatically updates itself. GitHub Actions runs one workflow, named *Weekly refresh*, made of three steps, run for each source (WTO and Eurostat) side by side. Each step starts only when the one before it has finished without problems; the build waits for both sources.
 
 ```mermaid
 flowchart LR
@@ -148,17 +149,19 @@ flowchart LR
 |---|---|---|
 | **1. Fetch** (`fetch_wto`, `fetch_eurostat`) | Downloads the newest ICT services imports figures from the WTO and online-selling figures from Eurostat. | Gets us the latest published numbers. |
 | **2. Load** (`ingest_wto`, `ingest_eurostat`) | Copies each download into the database, untouched. Downloads whose data hasn't changed are skipped. | Keeps an exact record of what each source sent us, so any number can be traced back to its source download. |
-| **3. Build and check** (`dbt_build`) | Cleans the raw data, builds the ready-to-chart tables that the dashboard reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
+| **3. Build and check** (`dbt-build`) | Cleans the raw data, builds the ready-to-chart tables that the dashboard reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
 
 **What this means for dashboard users**
 
 - Dashboards show data as of the last successful Monday run. Nothing needs to be done to refresh them.
 - The WTO has no fixed release schedule for this dataset and Eurostat updates `tin00098` about once a year, so most weeks nothing changes.
-- If the run fails, the job is flagged red in Airflow so someone can look into it. Tables built before the failure may already hold the new numbers, so a red run is a signal to check before relying on the dashboards.
+- If the run fails, it shows with a red cross in the repository's **Actions** tab, and GitHub emails the person who last changed the workflow, so someone can look into it. Tables built before the failure may already hold the new numbers, so a red run is a signal to check before relying on the dashboards.
 - It's safe to run the job again: re-running never duplicates data.
 
 **What to do if something looks wrong**
 
-1. Open Airflow at http://localhost:8080 and find `geip_refresh`.
-2. Green squares mean a step worked. A red square marks the step that failed. Click it, then **Logs**, to see why.
-3. After fixing the problem, click the red step and choose **Clear** to retry. You can also press the play button to run the whole job on demand.
+1. Open the repository's **Actions** tab and click the latest *Weekly refresh* run.
+2. A green tick means a job worked. A red cross marks the job that failed. Click it to see its log and the step
+   that failed.
+3. After fixing the problem, click **Re-run failed jobs**. You can also click **Run workflow** to run the whole
+   refresh on demand.

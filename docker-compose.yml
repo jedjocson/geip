@@ -1,48 +1,9 @@
-# Local Airflow for scheduled refreshes. LocalExecutor, one machine, no Celery.
-#   docker compose build
-#   docker compose up airflow-init     # once: migrate metadata DB, create admin user
-#   docker compose up -d               # UI at http://localhost:8080
-# The GEIP data lives in Supabase (SUPABASE_DB_* in .env). The local geip-db service only holds the
-# throwaway geip_test database the pytest suite uses (published on localhost:5433).
-
-x-airflow-common: &airflow-common
-  # Only airflow-init has a build section; the others reuse this tag. Several
-  # services building the same tag in parallel fails with "image already exists".
-  image: geip-airflow:local
-  environment: &airflow-env
-    AIRFLOW__CORE__EXECUTOR: LocalExecutor
-    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set AIRFLOW_FERNET_KEY in .env}
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
-    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:?set AIRFLOW_SECRET_KEY in .env}
-    # The pipeline code (fetch_*.py, ingest_*.py) is mounted at /opt/geip.
-    PYTHONPATH: /opt/geip
-    # The project database in Supabase. DATABASE_URL is read by ingest_wto.connect() (also used by
-    # ingest_eurostat); the SUPABASE_DB_* variables by dbt/profiles.yml. Not required here, so
-    # docker compose still works for the test database without them; the DAG checks them instead.
-    SUPABASE_DB_HOST: ${SUPABASE_DB_HOST:-}
-    SUPABASE_DB_PORT: ${SUPABASE_DB_PORT:-5432}
-    SUPABASE_DB_USER: ${SUPABASE_DB_USER:-}
-    SUPABASE_DB_PASSWORD: ${SUPABASE_DB_PASSWORD:-}
-    SUPABASE_DB_NAME: ${SUPABASE_DB_NAME:-postgres}
-    DATABASE_URL: postgresql://${SUPABASE_DB_USER:-}:${SUPABASE_DB_PASSWORD:-}@${SUPABASE_DB_HOST:-}:${SUPABASE_DB_PORT:-5432}/${SUPABASE_DB_NAME:-postgres}?sslmode=require
-    # Read by fetch_wto.py. If blank, fetch_wto fails with a clear error.
-    WTO_API_KEY: ${WTO_API_KEY:-}
-    # Read by dbt/profiles.yml. The repo is mounted read-write, so keep dbt's output out of it.
-    DBT_TARGET_PATH: /tmp/dbt/target
-    DBT_LOG_PATH: /tmp/dbt/logs
-  volumes:
-    - ./dags:/opt/airflow/dags
-    - airflow-logs:/opt/airflow/logs
-    - .:/opt/geip
-  extra_hosts:
-    - "host.docker.internal:host-gateway"
-  depends_on:
-    airflow-db:
-      condition: service_healthy
+# Local Postgres for the test suite only (the throwaway geip_test database, see SETUP.md part 6).
+# The project data lives in Supabase and is refreshed by GitHub Actions (.github/workflows/refresh.yml).
+#   docker compose up -d
+#   docker compose exec geip-db createdb -U postgres geip_test    # once
 
 services:
-  # Local Postgres for the test suite only (geip_test database); the pipeline writes to Supabase.
   geip-db:
     image: postgres:17
     environment:
@@ -60,65 +21,5 @@ services:
       retries: 10
     restart: unless-stopped
 
-  airflow-db:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: airflow
-      POSTGRES_PASSWORD: airflow
-      POSTGRES_DB: airflow
-    volumes:
-      - airflow-db:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD", "pg_isready", "-U", "airflow"]
-      interval: 5s
-      retries: 10
-    restart: unless-stopped
-
-  airflow-init:
-    <<: *airflow-common
-    build: .
-    entrypoint: /bin/bash
-    command:
-      - -c
-      - |
-        airflow db migrate &&
-        airflow users create --username "$${AIRFLOW_ADMIN_USER}" \
-          --password "$${AIRFLOW_ADMIN_PASSWORD}" \
-          --firstname Admin --lastname User --role Admin --email admin@example.com || true
-    environment:
-      <<: *airflow-env
-      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:-admin}
-      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?set AIRFLOW_ADMIN_PASSWORD in .env}
-    restart: "no"
-
-  airflow-webserver:
-    <<: *airflow-common
-    command: webserver
-    depends_on:
-      airflow-init:
-        condition: service_completed_successfully
-      airflow-db:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:8080:8080"
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-    restart: unless-stopped
-
-  airflow-scheduler:
-    <<: *airflow-common
-    command: scheduler
-    depends_on:
-      airflow-init:
-        condition: service_completed_successfully
-      airflow-db:
-        condition: service_healthy
-    restart: unless-stopped
-
 volumes:
   geip-db:
-  airflow-db:
-  airflow-logs:
