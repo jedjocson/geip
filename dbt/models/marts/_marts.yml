@@ -13,7 +13,7 @@ models:
         description: Country name.
         data_tests: [not_null]
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.
@@ -50,6 +50,8 @@ models:
         description: Imports of telecommunications, computer and information services from the world, current US$ (WTO BaTiS balanced values).
       - name: individuals_selling_online_pct
         description: Individuals who used the internet to sell goods or services, % of all individuals (Eurostat tin00098; 0-100, not a fraction).
+      - name: ict_sector_gva_pct
+        description: ICT sector (manufacturing and services) share of gross value added, % (Eurostat isoc_bde15ag, nace_r2 ICT; 0-100). Manufacturing and services alone are ESTAT.ISOC_BDE15AG.C_ICT and .G-U_ICT in the long marts.
       - name: english_speakers_pct
         description: Respondents who speak English as mother tongue or another language, % (Special Eurobarometer 540; 0-100, survey years only, EU countries only).
 
@@ -62,7 +64,7 @@ models:
       - name: country_name
         description: Country name.
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.

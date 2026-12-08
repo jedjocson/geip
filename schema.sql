@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS raw.wto_observations (
 
 -- Every row of every Eurostat SDMX-CSV download (fetch_eurostat.py), exactly as in the CSV
 -- (empty fields as NULL): dimension codes with their English labels, the value and its flags.
--- dbt maps the geo codes to ISO3.
+-- Datasets have different dimensions (tin00098: indic_is, unit, ind_type; isoc_bde15ag: nace_r2);
+-- the columns a dataset doesn't have are NULL. dbt maps the geo codes to ISO3.
 CREATE TABLE IF NOT EXISTS raw.eurostat_observations (
     file_id             integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
     structure           text,
@@ -62,12 +63,14 @@ CREATE TABLE IF NOT EXISTS raw.eurostat_observations (
     structure_name      text,
     freq                text    NOT NULL,
     freq_label          text,
-    indic_is            text    NOT NULL,
+    indic_is            text,
     indic_is_label      text,
-    unit                text    NOT NULL,
+    unit                text,
     unit_label          text,
-    ind_type            text    NOT NULL,
+    ind_type            text,
     ind_type_label      text,
+    nace_r2             text,               -- e.g. ICT, C_ICT (ICT manufacturing), G-U_ICT (ICT services)
+    nace_r2_label       text,
     geo                 text    NOT NULL,   -- Eurostat code: EL is Greece, UK the United Kingdom
     geo_label           text,
     time_period         text    NOT NULL,   -- SDMX period, '2024' for annual data
@@ -77,6 +80,21 @@ CREATE TABLE IF NOT EXISTS raw.eurostat_observations (
     obs_flag            text,               -- e.g. b = break in time series
     obs_flag_label      text,
     conf_status         text,
-    conf_status_label   text,
-    PRIMARY KEY (file_id, structure_id, freq, indic_is, unit, ind_type, geo, time_period)
+    conf_status_label   text
+);
+
+-- Databases created when this table held tin00098 only: add the nace_r2 columns and swap the
+-- primary key (its columns had to be NOT NULL) for the unique index below. No-ops afterwards.
+ALTER TABLE raw.eurostat_observations
+    ADD COLUMN IF NOT EXISTS nace_r2 text,
+    ADD COLUMN IF NOT EXISTS nace_r2_label text,
+    DROP CONSTRAINT IF EXISTS eurostat_observations_pkey,
+    ALTER COLUMN indic_is DROP NOT NULL,
+    ALTER COLUMN unit DROP NOT NULL,
+    ALTER COLUMN ind_type DROP NOT NULL;
+
+-- One row per series and period in each download, whichever dimensions the dataset has.
+CREATE UNIQUE INDEX IF NOT EXISTS eurostat_observations_key ON raw.eurostat_observations (
+    file_id, structure_id, freq, coalesce(indic_is, ''), coalesce(unit, ''), coalesce(ind_type, ''),
+    coalesce(nace_r2, ''), geo, time_period
 );

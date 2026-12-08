@@ -20,7 +20,9 @@ from test_ingest_wto import rec as wto_rec  # noqa: E402
 from test_ingest_wto import write as write_wto  # noqa: E402
 
 IND = "ESTAT.I_IUSELL.IND_TOTAL.PC_IND"
-HEADER = list(ingest_eurostat.COLUMNS)
+HEADER = list(ingest_eurostat.columns("tin00098"))
+ICT_HEADER = list(ingest_eurostat.columns("isoc_bde15ag"))
+NACE = "Statistical classification of economic activities in the European Community (NACE Rev. 2)"
 
 
 def rec(geo="DK", year="2020", value="30.34", name="Denmark", **over):
@@ -60,8 +62,40 @@ def default_rows():
     ]
 
 
-def write(root: Path, rows=None, header=None) -> Path:
-    path = root / fetch_eurostat.FOLDER / fetch_eurostat.FILENAME
+def ict_rec(nace="ICT", label="Information and Communication Technology - total", geo="DK", year="2023",
+            value="4.17", name="Denmark"):
+    r = {h: "" for h in ICT_HEADER}
+    r.update({
+        "STRUCTURE": "dataflow",
+        "STRUCTURE_ID": "ESTAT:ISOC_BDE15AG(1.0)",
+        "STRUCTURE_NAME": "Percentage of the ICT sector in Gross value added",
+        "freq": "A",
+        "Time frequency": "Annual",
+        "nace_r2": nace,
+        NACE: label,
+        "geo": geo,
+        "Geopolitical entity (reporting)": name,
+        "TIME_PERIOD": year,
+        "OBS_VALUE": value,
+    })
+    return r
+
+
+def ict_rows():
+    return [
+        ict_rec(),
+        ict_rec(nace="C_ICT", label="ICT manufacturing", value="0.31"),
+        ict_rec(nace="G-U_ICT", label="ICT services", value="3.86"),
+        ict_rec(geo="IE", name="Ireland", value="30.9"),
+    ]
+
+
+def write_ict(root: Path, rows=None) -> Path:
+    return write(root, ict_rows() if rows is None else rows, ICT_HEADER, dataset="isoc_bde15ag")
+
+
+def write(root: Path, rows=None, header=None, dataset="tin00098") -> Path:
+    path = root / fetch_eurostat.FOLDER / fetch_eurostat.DATASETS[dataset].filename
     path.parent.mkdir(parents=True, exist_ok=True)
     header = header or HEADER
     with path.open("w", encoding="utf-8", newline="") as f:
@@ -75,22 +109,39 @@ def write(root: Path, rows=None, header=None) -> Path:
 # --------------------------------------------------------------------------- parsing
 
 
+def parse(path, dataset="tin00098"):
+    return ingest_eurostat.parse(path, dataset)
+
+
 def test_parse_keeps_every_row_and_field(tmp_path):
-    p = ingest_eurostat.parse(write(tmp_path))
+    p = parse(write(tmp_path))
     assert len(p.rows) == 4
-    assert all(len(r) == len(ingest_eurostat.COLUMNS) for r in p.rows)
+    assert all(len(r) == len(HEADER) == len(p.columns) for r in p.rows)
     assert len(p.sha256) == 64
 
 
+def test_parse_ict_gva(tmp_path):
+    p = parse(write_ict(tmp_path), "isoc_bde15ag")
+    assert len(p.rows) == 4
+    assert "nace_r2" in p.columns and "indic_is" not in p.columns
+    with pytest.raises(ValueError, match="duplicate"):
+        parse(write_ict(tmp_path, [ict_rec(), ict_rec()]), "isoc_bde15ag")
+
+
+def test_parse_rejects_another_datasets_file(tmp_path):
+    with pytest.raises(ValueError, match="header"):
+        parse(write_ict(tmp_path), "tin00098")
+
+
 def test_hash_ignores_row_column_order_and_number_format_but_not_values(tmp_path):
-    a = ingest_eurostat.parse(write(tmp_path / "a")).sha256
-    b = ingest_eurostat.parse(write(tmp_path / "b", list(reversed(default_rows())), header=HEADER[::-1])).sha256
+    a = parse(write(tmp_path / "a")).sha256
+    b = parse(write(tmp_path / "b", list(reversed(default_rows())), header=HEADER[::-1])).sha256
     reformatted = default_rows()
     reformatted[0]["OBS_VALUE"] = "30.340"
-    c = ingest_eurostat.parse(write(tmp_path / "c", reformatted)).sha256
+    c = parse(write(tmp_path / "c", reformatted)).sha256
     changed = default_rows()
     changed[0]["OBS_VALUE"] = "30.35"
-    d = ingest_eurostat.parse(write(tmp_path / "d", changed)).sha256
+    d = parse(write(tmp_path / "d", changed)).sha256
     assert a == b == c
     assert a != d
 
@@ -108,35 +159,38 @@ def test_hash_ignores_row_column_order_and_number_format_but_not_values(tmp_path
 )
 def test_parse_rejects_unexpected_data(tmp_path, rows, header, match):
     with pytest.raises(ValueError, match=match):
-        ingest_eurostat.parse(write(tmp_path, rows, header))
+        parse(write(tmp_path, rows, header))
 
 
 def test_parse_rejects_short_lines(tmp_path):
     path = write(tmp_path)
     path.write_text(path.read_text() + "dataflow,ESTAT:TIN00098(1.0)\n")
     with pytest.raises(ValueError, match="fields"):
-        ingest_eurostat.parse(path)
+        parse(path)
 
 
 @pytest.mark.parametrize("argv, fetched", [([], True), (["--no-fetch"], False)])
 def test_main_fetches_unless_told_not_to(tmp_path, monkeypatch, argv, fetched):
     calls = []
-    monkeypatch.setattr(fetch_eurostat, "fetch", lambda sources: calls.append(sources) or write(sources))
+    monkeypatch.setattr(fetch_eurostat, "fetch", lambda sources, ds: calls.append((sources, ds.code)))
     write(tmp_path)
+    write_ict(tmp_path)
     assert ingest_eurostat.main([*argv, "--dry-run", "--sources", str(tmp_path)]) == 0
-    assert calls == ([tmp_path] if fetched else [])
+    assert calls == ([(tmp_path, "tin00098"), (tmp_path, "isoc_bde15ag")] if fetched else [])
 
 
 def test_main_uses_existing_file_when_fetch_fails(tmp_path, monkeypatch):
-    def fail(sources):
+    def fail(sources, ds):
         raise fetch_eurostat.FetchError("HTTP 503")
 
     monkeypatch.setattr(fetch_eurostat, "fetch", fail)
     write(tmp_path)
-    assert ingest_eurostat.main(["--dry-run", "--sources", str(tmp_path)]) == 0
+    assert ingest_eurostat.main(["--dry-run", "--dataset", "tin00098", "--sources", str(tmp_path)]) == 0
 
 
 def test_main_fails_without_a_file(tmp_path):
+    assert ingest_eurostat.main(["--no-fetch", "--dry-run", "--sources", str(tmp_path)]) == 1
+    write(tmp_path)  # one dataset there, the other missing: still a failure
     assert ingest_eurostat.main(["--no-fetch", "--dry-run", "--sources", str(tmp_path)]) == 1
 
 
@@ -144,7 +198,11 @@ def test_main_fails_without_a_file(tmp_path):
 
 
 def load_es(conn, root, rows=None, **kw):
-    return ingest_eurostat.load(conn, ingest_eurostat.parse(write(root, rows)), **kw)
+    return ingest_eurostat.load(conn, parse(write(root, rows)), **kw)
+
+
+def load_ict(conn, root, rows=None, **kw):
+    return ingest_eurostat.load(conn, parse(write_ict(root, rows), "isoc_bde15ag"), **kw)
 
 
 def files(conn):
@@ -175,7 +233,7 @@ def test_raw_rows_are_kept_as_sent(conn, tmp_path):
 
 
 def test_failed_load_is_recorded_and_rolled_back(conn, tmp_path):
-    p = ingest_eurostat.parse(write(tmp_path / "v1"))
+    p = parse(write(tmp_path / "v1"))
     p.rows.append(p.rows[0])  # duplicate primary key: COPY fails
     with pytest.raises(Exception):
         ingest_eurostat.load(conn, p)
@@ -188,8 +246,46 @@ def test_main_creates_the_eurostat_table_in_an_existing_database(conn, tmp_path,
     conn.commit()
     monkeypatch.setenv("DATABASE_URL", DB_URL)
     write(tmp_path)
+    write_ict(tmp_path)
     assert ingest_eurostat.main(["--no-fetch", "--sources", str(tmp_path)]) == 0
-    assert files(conn) == [("eurostat", "loaded", 4, 4)]
+    assert files(conn) == [("eurostat", "loaded", 4, 4), ("eurostat", "loaded", 4, 4)]
+
+
+def test_both_datasets_share_the_raw_table(conn, tmp_path):
+    load_es(conn, tmp_path / "tin")
+    assert load_ict(conn, tmp_path / "ict") == "loaded"
+    p = parse(write_ict(tmp_path / "dup"), "isoc_bde15ag")
+    p.rows.append(p.rows[0])  # same series twice in one download: rejected by the unique index
+    with pytest.raises(Exception):
+        ingest_eurostat.load(conn, p, force=True)
+    assert conn.execute(
+        """SELECT structure_id, nace_r2, indic_is, count(*) FROM raw.eurostat_observations
+           GROUP BY 1, 2, 3 ORDER BY 1, 2"""
+    ).fetchall() == [
+        ("ESTAT:ISOC_BDE15AG(1.0)", "C_ICT", None, 1),
+        ("ESTAT:ISOC_BDE15AG(1.0)", "G-U_ICT", None, 1),
+        ("ESTAT:ISOC_BDE15AG(1.0)", "ICT", None, 2),
+        ("ESTAT:TIN00098(1.0)", None, "I_IUSELL", 4),
+    ]
+
+
+def test_schema_upgrades_a_tin00098_only_table(conn, tmp_path):
+    conn.execute("DROP TABLE raw.eurostat_observations")
+    conn.execute("""CREATE TABLE raw.eurostat_observations (
+        file_id integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
+        structure text, structure_id text NOT NULL, structure_name text, freq text NOT NULL, freq_label text,
+        indic_is text NOT NULL, indic_is_label text, unit text NOT NULL, unit_label text,
+        ind_type text NOT NULL, ind_type_label text, geo text NOT NULL, geo_label text,
+        time_period text NOT NULL, time_period_label text, obs_value double precision, obs_value_label text,
+        obs_flag text, obs_flag_label text, conf_status text, conf_status_label text,
+        PRIMARY KEY (file_id, structure_id, freq, indic_is, unit, ind_type, geo, time_period))""")
+    load_es(conn, tmp_path / "tin")
+    conn.commit()
+    ingest_eurostat.ensure_columns(conn)
+    ingest_wto.init_db(conn)  # and again: no-op
+    assert load_ict(conn, tmp_path / "ict") == "loaded"
+    assert load_es(conn, tmp_path / "tin") == "skipped"  # hash of the tin00098 file unchanged
+    assert conn.execute("SELECT count(*) FROM raw.eurostat_observations").fetchone() == (8,)
 
 
 # --------------------------------------------------------------------------- dbt
@@ -214,6 +310,32 @@ def test_dbt_builds_core_and_marts_with_both_sources(conn, tmp_path):
                          WHERE ict_services_imports_usd IS NOT NULL OR individuals_selling_online_pct IS NOT NULL
                          ORDER BY 1, 2""") == [
         ("DNK", 2020, 5000e6, 30.34), ("DNK", 2021, None, 32.10), ("GBR", 2020, None, 22.42)]
+
+
+def test_dbt_builds_ict_gva(conn, tmp_path):
+    load_es(conn, tmp_path / "tin")
+    load_ict(conn, tmp_path / "ict")
+    build(conn, DB_URL)
+
+    assert core(conn, """SELECT indicator_code, indicator_name, unit FROM core.indicator
+                         WHERE indicator_code LIKE 'ESTAT.ISOC_BDE15AG.%' ORDER BY 1""") == [
+        ("ESTAT.ISOC_BDE15AG.C_ICT", "Percentage of the ICT sector in Gross value added - ICT manufacturing", "% of gross value added"),
+        ("ESTAT.ISOC_BDE15AG.G-U_ICT", "Percentage of the ICT sector in Gross value added - ICT services", "% of gross value added"),
+        ("ESTAT.ISOC_BDE15AG.ICT", "Percentage of the ICT sector in Gross value added - Information and Communication Technology - total",
+         "% of gross value added"),
+    ]
+    assert core(conn, "SELECT country_code, year, value FROM core.observation WHERE indicator_code = 'ESTAT.ISOC_BDE15AG.ICT' ORDER BY 1") == [
+        ("DNK", 2023, 4.17), ("IRL", 2023, 30.9)]
+    assert core(conn, """SELECT country_code, ict_sector_gva_pct FROM marts.mart_country_year_wide
+                         WHERE ict_sector_gva_pct IS NOT NULL ORDER BY 1""") == [("DNK", 4.17), ("IRL", 30.9)]
+
+
+def test_dbt_fails_on_ict_gva_out_of_range(conn, tmp_path):
+    load_ict(conn, tmp_path / "ict", [ict_rec(value="130")])
+    conn.commit()
+    r = run_dbt(DB_URL, "build")
+    assert r.returncode != 0
+    assert "assert_eurostat_percentages_in_range" in r.stdout
 
 
 def test_dbt_eurostat_revisions(conn, tmp_path):

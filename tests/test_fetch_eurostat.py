@@ -17,6 +17,14 @@ ROW = ("dataflow,ESTAT:TIN00098(1.0),Individuals using the internet for selling 
        "I_IUSELL,Internet use: selling goods or services,PC_IND,Percentage of individuals,IND_TOTAL,"
        "All individuals,DK,Denmark,2024,,30.34,,,,,")
 GOOD = f"{HEADER}\n{ROW}\n".encode()
+TIN = fetch_eurostat.DATASETS["tin00098"]
+ICT = fetch_eurostat.DATASETS["isoc_bde15ag"]
+ICT_GOOD = (b"STRUCTURE,STRUCTURE_ID,STRUCTURE_NAME,freq,Time frequency,nace_r2,Statistical classification of "
+            b"economic activities in the European Community (NACE Rev. 2),geo,Geopolitical entity (reporting),"
+            b"TIME_PERIOD,Time,OBS_VALUE,Observation value,OBS_FLAG,Observation status (Flag) V2 structure,"
+            b"CONF_STATUS,Confidentiality status (flag)\n"
+            b"dataflow,ESTAT:ISOC_BDE15AG(1.0),Percentage of the ICT sector in Gross value added,A,Annual,ICT,"
+            b"Information and Communication Technology - total,DK,Denmark,2023,,4.17,,,,,\n")
 
 
 class FakeResponse:
@@ -53,7 +61,7 @@ def no_sleep(monkeypatch):
 
 def test_download_sends_query():
     s = FakeSession(FakeResponse())
-    assert fetch_eurostat.download(session=s) == GOOD
+    assert fetch_eurostat.download(TIN, session=s) == GOOD
     [(url, params)] = s.calls
     assert url == "https://ec.europa.eu/eurostat/api/dissemination/sdmx/3.0/data/dataflow/ESTAT/tin00098/1.0/*.*.*.*.*"
     assert params["c[geo]"] == "DK,DE,IE,FR,IT,PL,SE,NO,CH,UK"
@@ -62,32 +70,57 @@ def test_download_sends_query():
     assert params["format"] == "csvdata" and params["formatVersion"] == "2.0"
 
 
+def test_ict_gva_query():
+    assert ICT.url == "https://ec.europa.eu/eurostat/api/dissemination/sdmx/3.0/data/dataflow/ESTAT/isoc_bde15ag/1.0/*.*.*"
+    assert ICT.params["c[nace_r2]"] == "ICT,C_ICT,G-U_ICT"
+    assert ICT.params["c[geo]"] == "DK,DE,IE,FR,IT,PL,SE,NO,CH,UK"  # no EU aggregates
+    assert ICT.params["c[TIME_PERIOD]"] == "ge:2014"
+
+
 def test_download_retries_5xx_then_succeeds():
     s = FakeSession(FakeResponse(503), requests.ConnectionError("boom"), FakeResponse())
-    assert fetch_eurostat.download(session=s) == GOOD
+    assert fetch_eurostat.download(TIN, session=s) == GOOD
     assert len(s.calls) == 3
 
 
 def test_download_does_not_retry_400():
     s = FakeSession(FakeResponse(400, b"<S:Fault>INVALID_QUERY_DIMENSION_VALUE</S:Fault>"))
     with pytest.raises(fetch_eurostat.FetchError, match="400"):
-        fetch_eurostat.download(session=s)
+        fetch_eurostat.download(TIN, session=s)
     assert len(s.calls) == 1
 
 
 def test_fetch_writes_file(monkeypatch, tmp_path):
-    monkeypatch.setattr(fetch_eurostat, "download", lambda: GOOD)
-    path = fetch_eurostat.fetch(tmp_path)
+    monkeypatch.setattr(fetch_eurostat, "download", lambda ds: GOOD)
+    path = fetch_eurostat.fetch(tmp_path, TIN)
     assert path == tmp_path / "eurostat" / "tin00098.csv"
     assert path.read_bytes() == GOOD
     assert [p.name for p in path.parent.iterdir()] == ["tin00098.csv"]
 
 
+def test_fetch_checks_the_datasets_own_dimensions(monkeypatch, tmp_path):
+    monkeypatch.setattr(fetch_eurostat, "download", lambda ds: ICT_GOOD)
+    assert fetch_eurostat.fetch(tmp_path, ICT).read_bytes() == ICT_GOOD
+    with pytest.raises(fetch_eurostat.FetchError, match="indic_is"):  # right file, wrong dataset
+        fetch_eurostat.fetch(tmp_path, TIN)
+
+
+def test_main_fetches_every_dataset_even_if_one_fails(monkeypatch, tmp_path):
+    def download(ds):
+        if ds is TIN:
+            raise fetch_eurostat.FetchError("HTTP 503")
+        return ICT_GOOD
+
+    monkeypatch.setattr(fetch_eurostat, "download", download)
+    assert fetch_eurostat.main(["--sources", str(tmp_path)]) == 1
+    assert [p.name for p in (tmp_path / "eurostat").iterdir()] == ["isoc_bde15ag.csv"]
+
+
 @pytest.mark.parametrize("body", [b"<html>oops</html>", b"", f"{HEADER}\n".encode(), b"a,b\n1,2\n", b"\xff\xfe"])
 def test_bad_response_keeps_existing_file(monkeypatch, tmp_path, body):
-    monkeypatch.setattr(fetch_eurostat, "download", lambda: GOOD)
-    path = fetch_eurostat.fetch(tmp_path)
-    monkeypatch.setattr(fetch_eurostat, "download", lambda: body)
+    monkeypatch.setattr(fetch_eurostat, "download", lambda ds: GOOD)
+    path = fetch_eurostat.fetch(tmp_path, TIN)
+    monkeypatch.setattr(fetch_eurostat, "download", lambda ds: body)
     with pytest.raises(fetch_eurostat.FetchError):
-        fetch_eurostat.fetch(tmp_path)
+        fetch_eurostat.fetch(tmp_path, TIN)
     assert path.read_bytes() == GOOD

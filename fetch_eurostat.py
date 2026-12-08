@@ -1,23 +1,26 @@
-"""Download Eurostat dataset tin00098 into datasources/eurostat/.
+"""Download Eurostat datasets into datasources/eurostat/, one SDMX-CSV file per dataset.
 
-Individuals using the internet for selling goods or services (indic_is=I_IUSELL), as a
-percentage of all individuals (unit=PC_IND, ind_type=IND_TOTAL), annual, 2014-2025, for
-Denmark, Germany, Ireland, France, Italy, Poland, Sweden, Norway, Switzerland and the
-United Kingdom.
+tin00098      Individuals using the internet for selling goods or services (indic_is=I_IUSELL), as
+              a percentage of all individuals (unit=PC_IND, ind_type=IND_TOTAL), 2014-2025.
+isoc_bde15ag  Percentage of the ICT sector in gross value added: ICT total, ICT manufacturing and
+              ICT services (nace_r2=ICT, C_ICT, G-U_ICT), 2014 onwards.
 
-Calls the Eurostat SDMX 3.0 dissemination API (no key needed):
+Both annual, for Denmark, Germany, Ireland, France, Italy, Poland, Sweden, Norway, Switzerland and
+the United Kingdom (no EU aggregates: dbt has no ISO3 code for them). They come from the Eurostat
+SDMX 3.0 dissemination API (no key needed), e.g.
 
     https://ec.europa.eu/eurostat/api/dissemination/sdmx/3.0/data/dataflow/ESTAT/tin00098/1.0/*.*.*.*.*
         ?c[freq]=A&c[indic_is]=I_IUSELL&c[unit]=PC_IND&c[ind_type]=IND_TOTAL
         &c[geo]=DK,DE,IE,FR,IT,PL,SE,NO,CH,UK&c[TIME_PERIOD]=2014,...,2025
         &compress=false&format=csvdata&formatVersion=2.0&lang=en&labels=name
 
-and saves the SDMX-CSV response, unchanged, to datasources/eurostat/tin00098.csv.
-The file is replaced only after the whole response has been downloaded and checked,
-so a failed download leaves the previous file untouched.
+and each response is saved, unchanged, to datasources/eurostat/<dataset>.csv. A file is replaced
+only after its whole response has been downloaded and checked, so a failed download leaves the
+previous file untouched; one dataset failing doesn't stop the others.
 
 Usage:
-    python fetch_eurostat.py
+    python fetch_eurostat.py                       # every dataset
+    python fetch_eurostat.py --dataset isoc_bde15ag
 """
 
 from __future__ import annotations
@@ -28,33 +31,60 @@ import io
 import logging
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import requests
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCES = ROOT / "datasources"
-DATASET = "tin00098"
-URL = f"https://ec.europa.eu/eurostat/api/dissemination/sdmx/3.0/data/dataflow/ESTAT/{DATASET}/1.0/*.*.*.*.*"
-PARAMS = {
-    "c[freq]": "A",
-    "c[indic_is]": "I_IUSELL",
-    "c[unit]": "PC_IND",
-    "c[ind_type]": "IND_TOTAL",
-    "c[geo]": "DK,DE,IE,FR,IT,PL,SE,NO,CH,UK",
-    "c[TIME_PERIOD]": ",".join(str(y) for y in range(2014, 2026)),
-    "compress": "false",
-    "format": "csvdata",
-    "formatVersion": "2.0",
-    "lang": "en",
-    "labels": "name",
-}
+BASE_URL = "https://ec.europa.eu/eurostat/api/dissemination/sdmx/3.0/data/dataflow/ESTAT"
+COUNTRIES = "DK,DE,IE,FR,IT,PL,SE,NO,CH,UK"
+FORMAT = {"compress": "false", "format": "csvdata", "formatVersion": "2.0", "lang": "en", "labels": "name"}
 FOLDER = "eurostat"
-FILENAME = f"{DATASET}.csv"
 USER_AGENT = "geip-fetch/1.0"
 MAX_BYTES = 50 * 1024 * 1024
-# Columns every SDMX-CSV 2.0 response of this dataset must have (codes, not the English labels).
-REQUIRED = ("STRUCTURE_ID", "freq", "indic_is", "unit", "ind_type", "geo", "TIME_PERIOD", "OBS_VALUE")
+
+
+@dataclass(frozen=True)
+class Dataset:
+    code: str           # Eurostat dataset code, also the file name
+    key: str            # SDMX key path, one * per dimension
+    filters: dict       # c[...] filters, besides geo
+    dimensions: tuple   # dimension columns besides freq and geo (codes, not the English labels)
+
+    @property
+    def url(self) -> str:
+        return f"{BASE_URL}/{self.code}/1.0/{self.key}"
+
+    @property
+    def params(self) -> dict:
+        return {**{f"c[{k}]": v for k, v in self.filters.items()}, "c[geo]": COUNTRIES, **FORMAT}
+
+    @property
+    def filename(self) -> str:
+        return f"{self.code}.csv"
+
+    @property
+    def required(self) -> tuple:
+        """Columns every SDMX-CSV 2.0 response of this dataset must have."""
+        return ("STRUCTURE_ID", "freq", *self.dimensions, "geo", "TIME_PERIOD", "OBS_VALUE")
+
+
+DATASETS = {d.code: d for d in (
+    Dataset(
+        "tin00098", "*.*.*.*.*",
+        {"freq": "A", "indic_is": "I_IUSELL", "unit": "PC_IND", "ind_type": "IND_TOTAL",
+         "TIME_PERIOD": ",".join(str(y) for y in range(2014, 2026))},
+        ("indic_is", "unit", "ind_type"),
+    ),
+    # Listing years the dataset doesn't have yet is a 400 here, so ask for 2014 onwards instead.
+    Dataset(
+        "isoc_bde15ag", "*.*.*",
+        {"freq": "A", "nace_r2": "ICT,C_ICT,G-U_ICT", "TIME_PERIOD": "ge:2014"},
+        ("nace_r2",),
+    ),
+)}
 
 log = logging.getLogger("fetch_eurostat")
 
@@ -63,12 +93,12 @@ class FetchError(Exception):
     """The download failed or does not look like the expected SDMX-CSV."""
 
 
-def download(attempts: int = 4, timeout: float = 60, session: requests.Session | None = None) -> bytes:
-    """GET the Eurostat data, retrying connection errors, timeouts and 429/5xx with backoff."""
+def download(ds: Dataset, attempts: int = 4, timeout: float = 60, session: requests.Session | None = None) -> bytes:
+    """GET one dataset, retrying connection errors, timeouts and 429/5xx with backoff."""
     session = session or requests.Session()
     for attempt in range(1, attempts + 1):
         try:
-            with session.get(URL, params=PARAMS, headers={"User-Agent": USER_AGENT},
+            with session.get(ds.url, params=ds.params, headers={"User-Agent": USER_AGENT},
                              timeout=timeout, stream=True) as resp:
                 if resp.status_code == 429 or resp.status_code >= 500:
                     err = f"HTTP {resp.status_code} {resp.reason}"
@@ -83,7 +113,7 @@ def download(attempts: int = 4, timeout: float = 60, session: requests.Session |
         if attempt == attempts:
             raise FetchError(err)
         wait = 2 ** attempt
-        log.warning("%s: %s, retrying in %ds (%d/%d)", URL, err, wait, attempt, attempts)
+        log.warning("%s: %s, retrying in %ds (%d/%d)", ds.url, err, wait, attempt, attempts)
         time.sleep(wait)
     raise AssertionError("unreachable")
 
@@ -98,14 +128,14 @@ def _read_capped(resp: requests.Response) -> bytes:
     return b"".join(chunks)
 
 
-def check(blob: bytes) -> list[list[str]]:
+def check(blob: bytes, ds: Dataset) -> list[list[str]]:
     """Parse the response as CSV and make sure it looks like SDMX-CSV with data rows."""
     try:
         rows = list(csv.reader(io.StringIO(blob.decode("utf-8-sig"), newline="")))
     except (UnicodeDecodeError, csv.Error) as exc:
         raise FetchError(f"response is not CSV ({blob[:80]!r})") from exc
-    if not rows or not all(c in rows[0] for c in REQUIRED):
-        raise FetchError(f"response is not SDMX-CSV with columns {', '.join(REQUIRED)} ({blob[:80]!r})")
+    if not rows or not all(c in rows[0] for c in ds.required):
+        raise FetchError(f"response is not SDMX-CSV with columns {', '.join(ds.required)} ({blob[:80]!r})")
     if len(rows) < 2:
         raise FetchError("response has no data rows")
     return rows
@@ -118,11 +148,12 @@ def write_atomic(path: Path, content: bytes) -> None:
     tmp.replace(path)
 
 
-def fetch(sources: Path = DEFAULT_SOURCES) -> Path:
-    log.info("eurostat: downloading %s?%s", URL, "&".join(f"{k}={v}" for k, v in PARAMS.items()))
-    blob = download()
-    rows = check(blob)
-    path = sources / FOLDER / FILENAME
+def fetch(sources: Path, ds: Dataset) -> Path:
+    """Download one dataset to <sources>/eurostat/<dataset>.csv. Raises FetchError."""
+    log.info("eurostat: downloading %s?%s", ds.url, "&".join(f"{k}={v}" for k, v in ds.params.items()))
+    blob = download(ds)
+    rows = check(blob, ds)
+    path = sources / FOLDER / ds.filename
     write_atomic(path, blob)
     log.info("eurostat: saved %s (%d rows, %d bytes)", path, len(rows) - 1, len(blob))
     return path
@@ -131,15 +162,19 @@ def fetch(sources: Path = DEFAULT_SOURCES) -> Path:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sources", type=Path, default=DEFAULT_SOURCES)
+    ap.add_argument("--dataset", choices=DATASETS, action="append",
+                    help="dataset to download (repeatable); default: all")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    try:
-        fetch(args.sources)
-    except FetchError as exc:
-        log.error("eurostat: fetch failed, keeping existing file: %s", exc)
-        return 1
-    return 0
+    failed = 0
+    for code in args.dataset or DATASETS:
+        try:
+            fetch(args.sources, DATASETS[code])
+        except FetchError as exc:
+            log.error("eurostat %s: fetch failed, keeping existing file: %s", code, exc)
+            failed += 1
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

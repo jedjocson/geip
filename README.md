@@ -38,7 +38,8 @@ pipeline rather than a complex frontend.
 - WTO Timeseries API — apiportal.wto.org (free API key required). Indicator `BAT_BV_M`, the Balanced Trade in
   Services dataset (BaTiS): services imports, balanced values, in million US$.
 - Eurostat dissemination API (SDMX 3.0, no key). Dataset `tin00098`: individuals using the internet for
-  selling goods or services, % of individuals.
+  selling goods or services, % of individuals. Dataset `isoc_bde15ag`: percentage of the ICT sector in gross
+  value added (ICT total, ICT manufacturing, ICT services).
 
 ## Features
 - Automated ingestion: fetch from the WTO and Eurostat APIs on a schedule. Preserve raw responses and ingestion timestamps.
@@ -59,8 +60,9 @@ online dashboard can read it; everything else runs locally.
 
 ## Scope
 - Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland and the UK.
-- Two indicators: ICT services imports from the world (`WTO.BAT_BV_M.SI`, all years), and individuals
-  selling goods or services online (`ESTAT.I_IUSELL.IND_TOTAL.PC_IND`, 2014–2025).
+- Indicators: ICT services imports from the world (`WTO.BAT_BV_M.SI`, all years), individuals selling goods
+  or services online (`ESTAT.I_IUSELL.IND_TOTAL.PC_IND`, 2014–2025), and the ICT sector's share of gross
+  value added (`ESTAT.ISOC_BDE15AG.ICT`, with `.C_ICT` manufacturing and `.G-U_ICT` services, 2014 onwards).
 - Expand to more countries, service categories or Eurostat indicators once the pipeline is reliable: they are
   query parameters in `fetch_wto.py` and `fetch_eurostat.py`.
 
@@ -80,13 +82,18 @@ first unless `--no-fetch`. Everything else is built by dbt.
 
 ## Ingestion (Eurostat API)
 
-`fetch_eurostat.py` calls the Eurostat SDMX 3.0 API for dataset `tin00098` (indicator `I_IUSELL`, unit
-`PC_IND`, all individuals, annual) for the countries above, 2014–2025. No key is needed. It saves the SDMX-CSV
-response unchanged to `datasources/eurostat/tin00098.csv`; a failed download keeps the previous file.
+`fetch_eurostat.py` calls the Eurostat SDMX 3.0 API, annual data for the countries above, no key needed:
 
-`ingest_eurostat.py` loads every row and column of that CSV (dimension codes, their English labels, the value
-and its flags) into `raw.eurostat_observations`, with one `raw.files` row (source `eurostat`) per distinct
-download, hashed and deduplicated the same way as WTO. Same flags: `--no-fetch`, `--dry-run`, `--force`.
+- `tin00098`: indicator `I_IUSELL`, unit `PC_IND`, all individuals, 2014–2025.
+- `isoc_bde15ag`: `nace_r2` `ICT` (total), `C_ICT` (manufacturing) and `G-U_ICT` (services), 2014 onwards.
+
+It saves each SDMX-CSV response unchanged to `datasources/eurostat/<dataset>.csv`; a failed download keeps the
+previous file and doesn't stop the other dataset. The datasets are listed in `DATASETS` in `fetch_eurostat.py`.
+
+`ingest_eurostat.py` loads every row and column of those CSVs (dimension codes, their English labels, the value
+and its flags) into `raw.eurostat_observations`; dimensions a dataset doesn't have are NULL. Each distinct
+download of each dataset gets one `raw.files` row (source `eurostat`), hashed and deduplicated the same way as
+WTO. Same flags: `--no-fetch`, `--dry-run`, `--force`, plus `--dataset` to load just one.
 
 ## Transformations and tests (dbt)
 
@@ -147,14 +154,14 @@ flowchart LR
 
 | Step | What happens | Why it matters |
 |---|---|---|
-| **1. Fetch** (`fetch_wto`, `fetch_eurostat`) | Downloads the newest ICT services imports figures from the WTO and online-selling figures from Eurostat. | Gets us the latest published numbers. |
+| **1. Fetch** (`fetch_wto`, `fetch_eurostat`) | Downloads the newest ICT services imports figures from the WTO, and online-selling and ICT-sector-share figures from Eurostat. | Gets us the latest published numbers. |
 | **2. Load** (`ingest_wto`, `ingest_eurostat`) | Copies each download into the database, untouched. Downloads whose data hasn't changed are skipped. | Keeps an exact record of what each source sent us, so any number can be traced back to its source download. |
 | **3. Build and check** (`dbt-build`) | Cleans the raw data, builds the ready-to-chart tables that the dashboard reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
 
 **What this means for dashboard users**
 
 - Dashboards show data as of the last successful Monday run. Nothing needs to be done to refresh them.
-- The WTO has no fixed release schedule for this dataset and Eurostat updates `tin00098` about once a year, so most weeks nothing changes.
+- The WTO has no fixed release schedule for this dataset and Eurostat updates its datasets about once a year, so most weeks nothing changes.
 - If the run fails, it shows with a red cross in the repository's **Actions** tab, and GitHub emails the person who last changed the workflow, so someone can look into it. Tables built before the failure may already hold the new numbers, so a red run is a signal to check before relying on the dashboards.
 - It's safe to run the job again: re-running never duplicates data.
 
