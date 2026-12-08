@@ -22,6 +22,9 @@ import streamlit as st
 IMPORTS = "WTO.BAT_BV_M.SI"
 SELLING = "ESTAT.I_IUSELL.IND_TOTAL.PC_IND"
 ENGLISH = "EB.ENGLISH.TOTAL.PC_RESP"
+ICT_GVA = "ESTAT.ISOC_BDE15AG.ICT"  # ICT sector share of gross value added: total ...
+ICT_GVA_MANUF = "ESTAT.ISOC_BDE15AG.C_ICT"  # ... manufacturing ...
+ICT_GVA_SERV = "ESTAT.ISOC_BDE15AG.G-U_ICT"  # ... and services (tooltips only)
 
 HIGHLIGHT = "#257de0"  # categorical slot 1; every single-series mark uses it
 # The theme is pinned to light in .streamlit/config.toml, so these are light-surface steps.
@@ -129,6 +132,8 @@ long, latest = load()
 imports_all = long[long["indicator_code"] == IMPORTS]
 names = imports_all.drop_duplicates("country_code").set_index("country_code")["country_name"].sort_values()
 unit_of = long.drop_duplicates("indicator_code").set_index("indicator_code")[["unit", "frequency"]]
+# Added after the other series: until the pipeline has loaded it, hide it rather than fail.
+has_gva = ICT_GVA in unit_of.index
 
 st.title("Which countries should we target for client acquisition?")
 st.markdown(
@@ -161,8 +166,17 @@ for code in picked:
     imp = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == IMPORTS)]
     sell = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == SELLING)]
     eng = in_scope[(in_scope["country_code"] == code) & (in_scope["indicator_code"] == ENGLISH)]
+    gva = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == ICT_GVA)]
     last_imp = imp.sort_values("year").tail(1)
     last_sell = sell.sort_values("year").tail(1)
+    last_gva = gva.sort_values("year").tail(1)
+    gva_year = int(last_gva["year"].iloc[0]) if len(last_gva) else None
+
+    def gva_part(indicator: str) -> float | None:  # manufacturing / services in the same year as the total
+        v = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == indicator)
+                      & (in_period["year"] == gva_year)]["value"]
+        return v.iloc[0] if len(v) else None
+
     rows.append({
         "country_name": names[code],
         "imports_bn": last_imp["value"].iloc[0] / 1e9 if len(last_imp) else None,
@@ -171,6 +185,10 @@ for code in picked:
         "last_yoy": last_imp["yoy_pct_change"].iloc[0] if len(last_imp) else None,
         "selling_pct": last_sell["value"].iloc[0] if len(last_sell) else None,
         "selling_year": int(last_sell["year"].iloc[0]) if len(last_sell) else None,
+        "gva_pct": last_gva["value"].iloc[0] if len(last_gva) else None,
+        "gva_year": gva_year,
+        "gva_manuf_pct": gva_part(ICT_GVA_MANUF),
+        "gva_serv_pct": gva_part(ICT_GVA_SERV),
         "english_pct": eng["value"].iloc[0] if len(eng) else None,
         "years_behind": int(y1 - last_imp["year"].iloc[0]) if len(last_imp) else None,
     })
@@ -194,8 +212,12 @@ st.caption(
     f"Latest values within {y0}–{y1}. Growth is the average yearly change in ICT services imports between "
     "the first and last year in the period. Click a column header to sort."
 )
+if not has_gva:
+    st.caption("ICT share of GVA (Eurostat isoc_bde15ag) isn't loaded yet; it appears after the next pipeline run.")
+shown = ["country_name", "imports_bn", "imports_year", "growth_pa", "last_yoy", "selling_pct", "selling_year",
+         *(["gva_pct", "gva_year"] if has_gva else []), "english_pct", "years_behind"]
 st.dataframe(
-    short,
+    short[shown],
     hide_index=True,
     width="stretch",
     column_config={
@@ -209,6 +231,10 @@ st.dataframe(
         "selling_pct": st.column_config.ProgressColumn("Sell online (%)", format="%.0f%%", min_value=0, max_value=100,
                                                        help="Digital readiness: % of individuals who sold goods or services online (Eurostat)"),
         "selling_year": st.column_config.NumberColumn("Year ", format="%d"),
+        "gva_pct": st.column_config.NumberColumn("ICT share of GVA (%)", format="%.1f%%",
+                                                 help="ICT sector's share of the economy (gross value added, Eurostat). "
+                                                      "High can mean tech-savvy buyers, but also strong local suppliers."),
+        "gva_year": st.column_config.NumberColumn("Year  ", format="%d"),
         "english_pct": st.column_config.ProgressColumn("Speak English (%)", format="%.0f%%", min_value=0, max_value=100,
                                                        help="Special Eurobarometer 540 (2023); EU countries only"),
         "years_behind": st.column_config.NumberColumn("Years behind", format="%d",
@@ -228,7 +254,8 @@ if len(sc):
         tooltip=[alt.Tooltip("country_name:N", title="Country"),
                  alt.Tooltip("imports_bn:Q", title="US$ bn", format=",.1f"),
                  alt.Tooltip("growth_pa:Q", title="Growth / yr (%)", format="+.1f"),
-                 alt.Tooltip("selling_pct:Q", title="Sell online (%)", format=".0f")],
+                 alt.Tooltip("selling_pct:Q", title="Sell online (%)", format=".0f"),
+                 *([alt.Tooltip("gva_pct:Q", title="ICT share of GVA (%)", format=".1f")] if has_gva else [])],
     )
     labels = alt.Chart(sc).mark_text(align="left", dx=9, color=INK).encode(x="imports_bn:Q", y="growth_pa:Q", text="country_name:N")
     rule_color = RULE
@@ -251,6 +278,29 @@ with c2:
     d = short.dropna(subset=["selling_pct"])
     st.altair_chart(ranked_bars(d, "selling_pct", "% of individuals", ".0f",
                                 [alt.Tooltip("selling_year:O", title="Year")]), width="stretch")
+
+if has_gva:
+    c3, c4 = st.columns(2)
+    gva_unit = f"{unit_of.loc[ICT_GVA, 'unit']}, {unit_of.loc[ICT_GVA, 'frequency']}"
+    ireland = ("Ireland's share is inflated by multinationals booking profits there; "
+               "deselect it in Countries to compare the rest." if "IRL" in picked else "")
+    with c3:
+        st.subheader("ICT sector share")
+        st.caption(f"ICT sector's share of gross value added, latest year up to {y1}, {gva_unit}. "
+                   f"High can mean tech-savvy buyers, but also strong local suppliers. {ireland}")
+        d = short.dropna(subset=["gva_pct"])
+        st.altair_chart(ranked_bars(d, "gva_pct", "% of gross value added", ".0f", [
+            alt.Tooltip("gva_manuf_pct:Q", title="of which manufacturing (%)", format=".2f"),
+            alt.Tooltip("gva_serv_pct:Q", title="of which services (%)", format=".2f"),
+            alt.Tooltip("gva_year:O", title="Year"),
+        ]), width="stretch")
+    with c4:
+        st.subheader("ICT sector share over time")
+        st.caption(f"Total ICT sector (manufacturing and services), {gva_unit}. {ireland}")
+        gva = in_period[in_period["indicator_code"] == ICT_GVA][["country_name", "year", "value"]].copy()
+        gva["y"] = gva["value"]
+        if len(gva):
+            st.altair_chart(trend_chart(gva, focus, "% of gross value added", ".0f"), width="stretch")
 
 st.subheader("Momentum")
 indexed = st.toggle(f"Index to {y0} = 100 (compare growth rather than size)", value=True)
@@ -278,6 +328,11 @@ with st.expander("About the data"):
   *telecommunications, computer and information services*, partner World. {unit_of.loc[IMPORTS, 'unit']}, annual.
 - **Selling online**: Eurostat `tin00098`, individuals who used the internet to sell goods or services,
   % of all individuals, annual.
+- **ICT share of GVA**: Eurostat `isoc_bde15ag`, percentage of the ICT sector in gross value added (the value
+  an industry creates: its output minus what it buys from other businesses), annual. The ICT sector is ICT
+  manufacturing plus ICT services (wholesale of ICT equipment, software publishing, telecoms, programming and
+  consultancy, data processing and hosting, repair of computers). It measures where tech is produced, not
+  bought. Ireland's share is inflated by multinationals booking profits there.
 - **Speak English**: Special Eurobarometer 540 (2023), % of respondents who speak English as mother tongue or
   another language. EU countries only, so Norway, Switzerland and the UK have no value.
 - **What the data doesn't say**: imports measure cross-border purchases only, not a country's whole ICT market,
@@ -287,7 +342,7 @@ with st.expander("About the data"):
     fresh = latest[latest["country_code"].isin(picked)].merge(
         names.rename("country_name"), left_on="country_code", right_index=True)
     fresh = fresh.pivot_table(index="country_name", columns="indicator_code", values="year", aggfunc="max")
-    fresh = fresh.rename(columns={IMPORTS: "ICT imports", SELLING: "Selling online", ENGLISH: "Speak English"})
+    series = {IMPORTS: "ICT imports", SELLING: "Selling online", ICT_GVA: "ICT share of GVA", ENGLISH: "Speak English"}
+    fresh = fresh.rename(columns=series)
     st.markdown("Latest year available per series:")
-    st.dataframe(fresh[[c for c in ("ICT imports", "Selling online", "Speak English") if c in fresh]],
-                 width="stretch")
+    st.dataframe(fresh[[c for c in series.values() if c in fresh]], width="stretch")
