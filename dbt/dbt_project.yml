@@ -47,6 +47,22 @@ seeds:
         survey_year: integer
         source: text
 
+# Let the dashboard's read-only login (migrations/003_dashboard_reader.sql) read marts after every
+# build. Granting here, not only in the migration, means access comes back on the next run even if
+# the marts schema is dropped and recreated. Skipped where that login or schema doesn't exist
+# (local runs, tests).
+on-run-end:
+  - |
+    do $$
+    begin
+      if exists (select from pg_roles where rolname = 'dashboard_reader')
+         and exists (select from pg_namespace where nspname = 'marts') then
+        grant usage on schema marts to dashboard_reader;
+        grant select on all tables in schema marts to dashboard_reader;
+      end if;
+    end
+    $$;
+
 # Which observations reach core.observation. Override per run, e.g.
 #   dbt build --vars '{countries: [PHL, USA], start_year: 2000}'
 vars:
