@@ -1,6 +1,6 @@
 # Building Target Market Finder in a Week with Claude Code
 
-**Short answer:** I built Target Market Finder, a small data pipeline and dashboard, to answer one question for our startup: *which countries should we target for client acquisition?* Every Monday a GitHub Actions workflow downloads WTO data on each country's imports of telecommunications, computer and information services, plus two Eurostat datasets: how many people sell online, and the ICT sector's share of each economy's gross value added. It keeps an exact copy of every download in a Supabase Postgres database, turns it into clean tables with dbt, and a Streamlit dashboard shows them online. A Eurobarometer survey of English speakers per EU country rides along as a dbt seed. The first version took about a week (November 26 to December 4, 2026) and ran on a laptop with Docker. Moving it online took a few more days. It costs nothing: every service is on a free plan.
+**Short answer:** I built Target Market Finder, a small data pipeline and dashboard, to answer one question for our startup: *which countries should we target for client acquisition?* Every Monday a GitHub Actions workflow downloads WTO data on each country's imports of telecommunications, computer and information services, plus three Eurostat datasets: how many people sell online, the ICT sector's share of each economy's gross value added, and how many enterprises use AI. It keeps an exact copy of every download in a Supabase Postgres database, turns it into clean tables with dbt, and a Streamlit dashboard shows them online. A Eurobarometer survey of English speakers per EU country rides along as a dbt seed. The first version took about a week (November 26 to December 4, 2026) and ran on a laptop with Docker. Moving it online took a few more days. It costs nothing: every service is on a free plan.
 
 ## Who is this project for?
 
@@ -17,7 +17,7 @@ The suggested stack (Python, PostgreSQL, dbt Core, Airflow, Metabase, pytest, Do
 ```mermaid
 flowchart LR
     WTO(["WTO Timeseries API<br/>ICT services imports"])
-    ES(["Eurostat API<br/>selling online, %<br/>ICT sector share of GVA, %"])
+    ES(["Eurostat API<br/>selling online, %<br/>ICT sector share of GVA, %<br/>enterprises using AI, %"])
 
     subgraph GA["GitHub Actions: weekly refresh, Mondays 06:00 UTC"]
         direction LR
@@ -35,7 +35,7 @@ flowchart LR
     DB -->|read-only login| S["Streamlit dashboard<br/>on Community Cloud"]
 ```
 
-1. **Fetch.** One API call per dataset, for Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland and the UK. Retries transient errors, fails fast on bad keys, never logs the API key, and swaps the new file in only after it's checked. Eurostat has two datasets, one file each: `tin00098` (people selling goods or services online) and `isoc_bde15ag` (the ICT sector's share of gross value added, as a total and split into manufacturing and services). One failing doesn't stop the other.
+1. **Fetch.** One API call per dataset, for Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland and the UK. Retries transient errors, fails fast on bad keys, never logs the API key, and swaps the new file in only after it's checked. Eurostat has three datasets, one file each: `tin00098` (people selling goods or services online), `isoc_bde15ag` (the ICT sector's share of gross value added, as a total and split into manufacturing and services) and `isoc_eb_ain2` (enterprises with 10 or more employees that use AI; Eurostat has no figures for Switzerland or the UK). One failing doesn't stop the other.
 2. **Load.** Ingest copies every row into `raw.*` exactly as received, in one transaction, and checks the row count before committing. Each download is identified by a hash of its sorted rows, so an unchanged download is skipped. Running the job twice is harmless. WTO and Eurostat load in parallel.
 3. **Transform and test.** All logic lives in dbt, which runs only once both sources have loaded. `staging` maps country codes to ISO3 and units to US$, and numbers each value's versions in load order. `core` holds countries, indicators, current observations and `observation_history` (every revision the WTO made). `marts` holds three tables shaped for the dashboard. `dbt build` runs the quality checks (keys, ISO3 mapping, units, value ranges, row-count reconciliation), so bad data fails the workflow run instead of reaching the dashboard.
 4. **Show.** The Streamlit app reads only `marts`, through a database login that can do nothing but `SELECT` from it, so the public app never holds the main password. It shows a shortlist, market size against momentum, ranked bars and trends, with country and period filters.

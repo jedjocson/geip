@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS raw.wto_observations (
 
 -- Every row of every Eurostat SDMX-CSV download (fetch_eurostat.py), exactly as in the CSV
 -- (empty fields as NULL): dimension codes with their English labels, the value and its flags.
--- Datasets have different dimensions (tin00098: indic_is, unit, ind_type; isoc_bde15ag: nace_r2);
+-- Datasets have different dimensions (tin00098: indic_is, unit, ind_type; isoc_bde15ag: nace_r2;
+-- isoc_eb_ain2: size_emp, nace_r2, indic_is, unit);
 -- the columns a dataset doesn't have are NULL. dbt maps the geo codes to ISO3.
 CREATE TABLE IF NOT EXISTS raw.eurostat_observations (
     file_id             integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
@@ -69,6 +70,8 @@ CREATE TABLE IF NOT EXISTS raw.eurostat_observations (
     unit_label          text,
     ind_type            text,
     ind_type_label      text,
+    size_emp            text,               -- e.g. GE10 (10 persons employed or more)
+    size_emp_label      text,
     nace_r2             text,               -- e.g. ICT, C_ICT (ICT manufacturing), G-U_ICT (ICT services)
     nace_r2_label       text,
     geo                 text    NOT NULL,   -- Eurostat code: EL is Greece, UK the United Kingdom
@@ -93,8 +96,15 @@ ALTER TABLE raw.eurostat_observations
     ALTER COLUMN unit DROP NOT NULL,
     ALTER COLUMN ind_type DROP NOT NULL;
 
+-- Databases created before isoc_eb_ain2: add the size_emp columns. The unique index below replaces
+-- eurostat_observations_key, which didn't cover size_emp. No-ops afterwards.
+ALTER TABLE raw.eurostat_observations
+    ADD COLUMN IF NOT EXISTS size_emp text,
+    ADD COLUMN IF NOT EXISTS size_emp_label text;
+DROP INDEX IF EXISTS raw.eurostat_observations_key;
+
 -- One row per series and period in each download, whichever dimensions the dataset has.
-CREATE UNIQUE INDEX IF NOT EXISTS eurostat_observations_key ON raw.eurostat_observations (
+CREATE UNIQUE INDEX IF NOT EXISTS eurostat_observations_series_key ON raw.eurostat_observations (
     file_id, structure_id, freq, coalesce(indic_is, ''), coalesce(unit, ''), coalesce(ind_type, ''),
-    coalesce(nace_r2, ''), geo, time_period
+    coalesce(size_emp, ''), coalesce(nace_r2, ''), geo, time_period
 );

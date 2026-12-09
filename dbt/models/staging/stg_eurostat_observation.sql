@@ -1,6 +1,7 @@
 -- Eurostat values in the same shape as stg_wto_observation: ISO3 country, one indicator code
 -- per Eurostat series (see the eurostat_indicator_code macro), annual values in the published
--- unit (tin00098: % of individuals; isoc_bde15ag: % of gross value added; both 0-100).
+-- unit (tin00098: % of individuals; isoc_bde15ag: % of gross value added; isoc_eb_ain2: % of
+-- enterprises; all 0-100).
 -- Rows without a numeric value are dropped.
 select
     o.file_id,

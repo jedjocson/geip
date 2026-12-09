@@ -4,9 +4,15 @@ tin00098      Individuals using the internet for selling goods or services (indi
               a percentage of all individuals (unit=PC_IND, ind_type=IND_TOTAL), 2014-2025.
 isoc_bde15ag  Percentage of the ICT sector in gross value added: ICT total, ICT manufacturing and
               ICT services (nace_r2=ICT, C_ICT, G-U_ICT), 2014 onwards.
+isoc_eb_ain2  Enterprises' use of artificial intelligence, % of enterprises with 10+ persons employed
+              (size_emp=GE10, unit=PC_ENT) in all activities except agriculture, mining and finance
+              (nace_r2=C10-S951_X_K): using at least one AI technology (E_AI_TANY), using AI for at
+              least one purpose (E_AI_P1ANY), ever considered using AI (E_AI_EC), AI developed by
+              own employees (E_AI_ADOWN). 2021 onwards (the survey skipped 2022).
 
-Both annual, for Denmark, Germany, Ireland, France, Italy, Poland, Sweden, Norway, Switzerland and
-the United Kingdom (no EU aggregates: dbt has no ISO3 code for them). They come from the Eurostat
+All annual, for Denmark, Germany, Ireland, France, Italy, Poland, Sweden, Norway, Switzerland and
+the United Kingdom (no EU aggregates: dbt has no ISO3 code for them). isoc_eb_ain2 has no data for
+Switzerland or the UK, and asking for them is a 400, so it leaves them out. They come from the Eurostat
 SDMX 3.0 dissemination API (no key needed), e.g.
 
     https://ec.europa.eu/eurostat/api/dissemination/sdmx/3.0/data/dataflow/ESTAT/tin00098/1.0/*.*.*.*.*
@@ -52,6 +58,7 @@ class Dataset:
     key: str            # SDMX key path, one * per dimension
     filters: dict       # c[...] filters, besides geo
     dimensions: tuple   # dimension columns besides freq and geo (codes, not the English labels)
+    countries: str = COUNTRIES  # c[geo]; the dataset may not cover every country in COUNTRIES
 
     @property
     def url(self) -> str:
@@ -59,7 +66,7 @@ class Dataset:
 
     @property
     def params(self) -> dict:
-        return {**{f"c[{k}]": v for k, v in self.filters.items()}, "c[geo]": COUNTRIES, **FORMAT}
+        return {**{f"c[{k}]": v for k, v in self.filters.items()}, "c[geo]": self.countries, **FORMAT}
 
     @property
     def filename(self) -> str:
@@ -83,6 +90,13 @@ DATASETS = {d.code: d for d in (
         "isoc_bde15ag", "*.*.*",
         {"freq": "A", "nace_r2": "ICT,C_ICT,G-U_ICT", "TIME_PERIOD": "ge:2014"},
         ("nace_r2",),
+    ),
+    Dataset(
+        "isoc_eb_ain2", "*.*.*.*.*.*",
+        {"freq": "A", "size_emp": "GE10", "nace_r2": "C10-S951_X_K",
+         "indic_is": "E_AI_TANY,E_AI_P1ANY,E_AI_EC,E_AI_ADOWN", "unit": "PC_ENT", "TIME_PERIOD": "ge:2021"},
+        ("size_emp", "nace_r2", "indic_is", "unit"),
+        countries="DK,DE,IE,FR,IT,PL,SE,NO",
     ),
 )}
 

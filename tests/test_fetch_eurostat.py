@@ -77,6 +77,15 @@ def test_ict_gva_query():
     assert ICT.params["c[TIME_PERIOD]"] == "ge:2014"
 
 
+def test_ai_query_leaves_out_countries_it_lacks():
+    ai = fetch_eurostat.DATASETS["isoc_eb_ain2"]
+    assert ai.url == "https://ec.europa.eu/eurostat/api/dissemination/sdmx/3.0/data/dataflow/ESTAT/isoc_eb_ain2/1.0/*.*.*.*.*.*"
+    assert ai.params["c[geo]"] == "DK,DE,IE,FR,IT,PL,SE,NO"  # no CH or UK: the API rejects them
+    assert ai.params["c[indic_is]"] == "E_AI_TANY,E_AI_P1ANY,E_AI_EC,E_AI_ADOWN"
+    assert ai.params["c[size_emp]"] == "GE10" and ai.params["c[unit]"] == "PC_ENT"
+    assert ai.required == ("STRUCTURE_ID", "freq", "size_emp", "nace_r2", "indic_is", "unit", "geo", "TIME_PERIOD", "OBS_VALUE")
+
+
 def test_download_retries_5xx_then_succeeds():
     s = FakeSession(FakeResponse(503), requests.ConnectionError("boom"), FakeResponse())
     assert fetch_eurostat.download(TIN, session=s) == GOOD
@@ -112,6 +121,7 @@ def test_main_fetches_every_dataset_even_if_one_fails(monkeypatch, tmp_path):
         return ICT_GOOD
 
     monkeypatch.setattr(fetch_eurostat, "download", download)
+    monkeypatch.setattr(fetch_eurostat, "DATASETS", {"tin00098": TIN, "isoc_bde15ag": ICT})
     assert fetch_eurostat.main(["--sources", str(tmp_path)]) == 1
     assert [p.name for p in (tmp_path / "eurostat").iterdir()] == ["isoc_bde15ag.csv"]
 

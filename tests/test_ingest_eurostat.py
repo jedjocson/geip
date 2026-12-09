@@ -22,6 +22,7 @@ from test_ingest_wto import write as write_wto  # noqa: E402
 IND = "ESTAT.I_IUSELL.IND_TOTAL.PC_IND"
 HEADER = list(ingest_eurostat.columns("tin00098"))
 ICT_HEADER = list(ingest_eurostat.columns("isoc_bde15ag"))
+AI_HEADER = list(ingest_eurostat.columns("isoc_eb_ain2"))
 NACE = "Statistical classification of economic activities in the European Community (NACE Rev. 2)"
 
 
@@ -94,6 +95,49 @@ def write_ict(root: Path, rows=None) -> Path:
     return write(root, ict_rows() if rows is None else rows, ICT_HEADER, dataset="isoc_bde15ag")
 
 
+AI_LABELS = {
+    "E_AI_TANY": "Enterprises using at least one of the AI technologies",
+    "E_AI_ADOWN": "Enterprises' AI technologies were developed by own employees",
+}
+
+
+def ai_rec(indic="E_AI_TANY", geo="DK", year="2024", value="27.58", name="Denmark", size="GE10"):
+    r = {h: "" for h in AI_HEADER}
+    r.update({
+        "STRUCTURE": "dataflow",
+        "STRUCTURE_ID": "ESTAT:ISOC_EB_AIN2(1.0)",
+        "STRUCTURE_NAME": "Artificial intelligence by NACE Rev. 2 activity",
+        "freq": "A",
+        "Time frequency": "Annual",
+        "size_emp": size,
+        "Size classes in number of persons employed": "10 persons employed or more",
+        "nace_r2": "C10-S951_X_K",
+        NACE: "All activities, without financial sector",
+        "indic_is": indic,
+        "Information society indicator": AI_LABELS[indic],
+        "unit": "PC_ENT",
+        "Unit of measure": "Percentage of enterprises",
+        "geo": geo,
+        "Geopolitical entity (reporting)": name,
+        "TIME_PERIOD": year,
+        "OBS_VALUE": value,
+    })
+    return r
+
+
+def ai_rows():
+    return [
+        ai_rec(),
+        ai_rec(year="2023", value="15.17"),
+        ai_rec(indic="E_AI_ADOWN", value="6.60"),
+        ai_rec(geo="PL", name="Poland", value="5.90"),
+    ]
+
+
+def write_ai(root: Path, rows=None) -> Path:
+    return write(root, ai_rows() if rows is None else rows, AI_HEADER, dataset="isoc_eb_ain2")
+
+
 def write(root: Path, rows=None, header=None, dataset="tin00098") -> Path:
     path = root / fetch_eurostat.FOLDER / fetch_eurostat.DATASETS[dataset].filename
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -126,6 +170,15 @@ def test_parse_ict_gva(tmp_path):
     assert "nace_r2" in p.columns and "indic_is" not in p.columns
     with pytest.raises(ValueError, match="duplicate"):
         parse(write_ict(tmp_path, [ict_rec(), ict_rec()]), "isoc_bde15ag")
+
+
+def test_parse_ai(tmp_path):
+    p = parse(write_ai(tmp_path), "isoc_eb_ain2")
+    assert len(p.rows) == 4
+    assert {"size_emp", "nace_r2", "indic_is", "unit"} <= set(p.columns) and "ind_type" not in p.columns
+    with pytest.raises(ValueError, match="duplicate"):
+        parse(write_ai(tmp_path, [ai_rec(), ai_rec()]), "isoc_eb_ain2")
+    assert len(parse(write_ai(tmp_path, [ai_rec(), ai_rec(size="GE250")]), "isoc_eb_ain2").rows) == 2
 
 
 def test_parse_rejects_another_datasets_file(tmp_path):
@@ -175,8 +228,10 @@ def test_main_fetches_unless_told_not_to(tmp_path, monkeypatch, argv, fetched):
     monkeypatch.setattr(fetch_eurostat, "fetch", lambda sources, ds: calls.append((sources, ds.code)))
     write(tmp_path)
     write_ict(tmp_path)
+    write_ai(tmp_path)
     assert ingest_eurostat.main([*argv, "--dry-run", "--sources", str(tmp_path)]) == 0
-    assert calls == ([(tmp_path, "tin00098"), (tmp_path, "isoc_bde15ag")] if fetched else [])
+    assert calls == ([(tmp_path, "tin00098"), (tmp_path, "isoc_bde15ag"), (tmp_path, "isoc_eb_ain2")]
+                     if fetched else [])
 
 
 def test_main_uses_existing_file_when_fetch_fails(tmp_path, monkeypatch):
@@ -203,6 +258,10 @@ def load_es(conn, root, rows=None, **kw):
 
 def load_ict(conn, root, rows=None, **kw):
     return ingest_eurostat.load(conn, parse(write_ict(root, rows), "isoc_bde15ag"), **kw)
+
+
+def load_ai(conn, root, rows=None, **kw):
+    return ingest_eurostat.load(conn, parse(write_ai(root, rows), "isoc_eb_ain2"), **kw)
 
 
 def files(conn):
@@ -247,8 +306,9 @@ def test_main_creates_the_eurostat_table_in_an_existing_database(conn, tmp_path,
     monkeypatch.setenv("DATABASE_URL", DB_URL)
     write(tmp_path)
     write_ict(tmp_path)
+    write_ai(tmp_path)
     assert ingest_eurostat.main(["--no-fetch", "--sources", str(tmp_path)]) == 0
-    assert files(conn) == [("eurostat", "loaded", 4, 4), ("eurostat", "loaded", 4, 4)]
+    assert files(conn) == [("eurostat", "loaded", 4, 4)] * 3
 
 
 def test_both_datasets_share_the_raw_table(conn, tmp_path):
@@ -285,7 +345,24 @@ def test_schema_upgrades_a_tin00098_only_table(conn, tmp_path):
     ingest_wto.init_db(conn)  # and again: no-op
     assert load_ict(conn, tmp_path / "ict") == "loaded"
     assert load_es(conn, tmp_path / "tin") == "skipped"  # hash of the tin00098 file unchanged
-    assert conn.execute("SELECT count(*) FROM raw.eurostat_observations").fetchone() == (8,)
+    assert load_ai(conn, tmp_path / "ai") == "loaded"
+    assert conn.execute("SELECT count(*) FROM raw.eurostat_observations").fetchone() == (12,)
+
+
+def test_schema_upgrades_a_table_without_size_emp(conn, tmp_path):
+    # The isoc_bde15ag-era table: no size_emp columns, and a unique index that doesn't cover size_emp.
+    conn.execute("ALTER TABLE raw.eurostat_observations DROP COLUMN size_emp, DROP COLUMN size_emp_label")
+    conn.execute("""CREATE UNIQUE INDEX eurostat_observations_key ON raw.eurostat_observations (
+        file_id, structure_id, freq, coalesce(indic_is, ''), coalesce(unit, ''), coalesce(ind_type, ''),
+        coalesce(nace_r2, ''), geo, time_period)""")
+    load_ict(conn, tmp_path / "ict")
+    conn.commit()
+    ingest_eurostat.ensure_columns(conn)
+    assert load_ict(conn, tmp_path / "ict") == "skipped"  # hash of the isoc_bde15ag file unchanged
+    assert load_ai(conn, tmp_path / "ai", [ai_rec(), ai_rec(size="GE250")]) == "loaded"
+    assert conn.execute(
+        "SELECT count(*) FROM pg_indexes WHERE schemaname = 'raw' AND indexname = 'eurostat_observations_key'"
+    ).fetchone() == (0,)
 
 
 # --------------------------------------------------------------------------- dbt
@@ -328,6 +405,30 @@ def test_dbt_builds_ict_gva(conn, tmp_path):
         ("DNK", 2023, 4.17), ("IRL", 2023, 30.9)]
     assert core(conn, """SELECT country_code, ict_sector_gva_pct FROM marts.mart_country_year_wide
                          WHERE ict_sector_gva_pct IS NOT NULL ORDER BY 1""") == [("DNK", 4.17), ("IRL", 30.9)]
+
+
+def test_dbt_builds_ai(conn, tmp_path):
+    load_ai(conn, tmp_path / "ai")
+    build(conn, DB_URL)
+
+    assert core(conn, """SELECT indicator_code, indicator_name, unit FROM core.indicator
+                         WHERE indicator_code LIKE 'ESTAT.ISOC_EB_AIN2.%' ORDER BY 1""") == [
+        ("ESTAT.ISOC_EB_AIN2.E_AI_ADOWN", "Enterprises' AI technologies were developed by own employees - "
+         "10 persons employed or more, All activities, without financial sector (Percentage of enterprises)", "% of enterprises"),
+        ("ESTAT.ISOC_EB_AIN2.E_AI_TANY", "Enterprises using at least one of the AI technologies - "
+         "10 persons employed or more, All activities, without financial sector (Percentage of enterprises)", "% of enterprises"),
+    ]
+    assert core(conn, """SELECT country_code, year, enterprises_using_ai_pct FROM marts.mart_country_year_wide
+                         WHERE enterprises_using_ai_pct IS NOT NULL ORDER BY 1, 2""") == [
+        ("DNK", 2023, 15.17), ("DNK", 2024, 27.58), ("POL", 2024, 5.90)]
+
+
+def test_dbt_fails_on_ai_out_of_range(conn, tmp_path):
+    load_ai(conn, tmp_path / "ai", [ai_rec(value="101")])
+    conn.commit()
+    r = run_dbt(DB_URL, "build")
+    assert r.returncode != 0
+    assert "assert_eurostat_percentages_in_range" in r.stdout
 
 
 def test_dbt_fails_on_ict_gva_out_of_range(conn, tmp_path):

@@ -3,6 +3,9 @@
 select distinct on (1)
     {{ eurostat_indicator_code('o') }} as indicator_code,
     case
+        when o.size_emp is not null
+            then trim(o.indic_is_label) || ' - ' || trim(o.size_emp_label) || ', ' || trim(o.nace_r2_label)
+                 || ' (' || trim(o.unit_label) || ')'
         when o.nace_r2 is not null
             then trim(o.structure_name) || ' - ' || trim(o.nace_r2_label)
         else trim(o.indic_is_label) || ' - ' || trim(o.ind_type_label) || ' (' || trim(o.unit_label) || ')'

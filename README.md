@@ -39,7 +39,8 @@ pipeline rather than a complex frontend.
   Services dataset (BaTiS): services imports, balanced values, in million US$.
 - Eurostat dissemination API (SDMX 3.0, no key). Dataset `tin00098`: individuals using the internet for
   selling goods or services, % of individuals. Dataset `isoc_bde15ag`: percentage of the ICT sector in gross
-  value added (ICT total, ICT manufacturing, ICT services).
+  value added (ICT total, ICT manufacturing, ICT services). Dataset `isoc_eb_ain2`: enterprises' use of
+  artificial intelligence, % of enterprises with 10 or more persons employed.
 
 ## Features
 - Automated ingestion: fetch from the WTO and Eurostat APIs on a schedule. Preserve raw responses and ingestion timestamps.
@@ -62,7 +63,10 @@ online dashboard can read it; everything else runs locally.
 - Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland and the UK.
 - Indicators: ICT services imports from the world (`WTO.BAT_BV_M.SI`, all years), individuals selling goods
   or services online (`ESTAT.I_IUSELL.IND_TOTAL.PC_IND`, 2014–2025), and the ICT sector's share of gross
-  value added (`ESTAT.ISOC_BDE15AG.ICT`, with `.C_ICT` manufacturing and `.G-U_ICT` services, 2014 onwards).
+  value added (`ESTAT.ISOC_BDE15AG.ICT`, with `.C_ICT` manufacturing and `.G-U_ICT` services, 2014 onwards), and
+  enterprises using AI (`ESTAT.ISOC_EB_AIN2.E_AI_TANY`, with `.E_AI_P1ANY` AI for at least one purpose,
+  `.E_AI_EC` ever considered AI and `.E_AI_ADOWN` AI developed by own employees; 2021, then 2023 onwards;
+  no data for Switzerland or the UK).
 - Expand to more countries, service categories or Eurostat indicators once the pipeline is reliable: they are
   query parameters in `fetch_wto.py` and `fetch_eurostat.py`.
 
@@ -86,9 +90,12 @@ first unless `--no-fetch`. Everything else is built by dbt.
 
 - `tin00098`: indicator `I_IUSELL`, unit `PC_IND`, all individuals, 2014–2025.
 - `isoc_bde15ag`: `nace_r2` `ICT` (total), `C_ICT` (manufacturing) and `G-U_ICT` (services), 2014 onwards.
+- `isoc_eb_ain2`: indicators `E_AI_TANY`, `E_AI_P1ANY`, `E_AI_EC` and `E_AI_ADOWN`, unit `PC_ENT`, enterprises with
+  10 or more persons employed (`size_emp` `GE10`) in all activities except agriculture, mining and finance
+  (`nace_r2` `C10-S951_X_K`), 2021 onwards. Not for Switzerland or the UK: the API rejects them for this dataset.
 
 It saves each SDMX-CSV response unchanged to `datasources/eurostat/<dataset>.csv`; a failed download keeps the
-previous file and doesn't stop the other dataset. The datasets are listed in `DATASETS` in `fetch_eurostat.py`.
+previous file and doesn't stop the other datasets. The datasets are listed in `DATASETS` in `fetch_eurostat.py`.
 
 `ingest_eurostat.py` loads every row and column of those CSVs (dimension codes, their English labels, the value
 and its flags) into `raw.eurostat_observations`; dimensions a dataset doesn't have are NULL. Each distinct
@@ -154,7 +161,7 @@ flowchart LR
 
 | Step | What happens | Why it matters |
 |---|---|---|
-| **1. Fetch** (`fetch_wto`, `fetch_eurostat`) | Downloads the newest ICT services imports figures from the WTO, and online-selling and ICT-sector-share figures from Eurostat. | Gets us the latest published numbers. |
+| **1. Fetch** (`fetch_wto`, `fetch_eurostat`) | Downloads the newest ICT services imports figures from the WTO, and online-selling, ICT-sector-share and AI-adoption figures from Eurostat. | Gets us the latest published numbers. |
 | **2. Load** (`ingest_wto`, `ingest_eurostat`) | Copies each download into the database, untouched. Downloads whose data hasn't changed are skipped. | Keeps an exact record of what each source sent us, so any number can be traced back to its source download. |
 | **3. Build and check** (`dbt-build`) | Cleans the raw data, builds the ready-to-chart tables that the dashboard reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
 

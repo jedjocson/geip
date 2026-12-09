@@ -4,6 +4,10 @@ ESTAT.I_IUSELL.IND_TOTAL.PC_IND,% of individuals
 ESTAT.ISOC_BDE15AG.ICT,% of gross value added
 ESTAT.ISOC_BDE15AG.C_ICT,% of gross value added
 ESTAT.ISOC_BDE15AG.G-U_ICT,% of gross value added
+ESTAT.ISOC_EB_AIN2.E_AI_TANY,% of enterprises
+ESTAT.ISOC_EB_AIN2.E_AI_P1ANY,% of enterprises
+ESTAT.ISOC_EB_AIN2.E_AI_EC,% of enterprises
+ESTAT.ISOC_EB_AIN2.E_AI_ADOWN,% of enterprises
 EB.ENGLISH.TOTAL.PC_RESP,% of respondents
 EB.ENGLISH.MOTHER_TONGUE.PC_RESP,% of respondents
 EB.ENGLISH.FOREIGN.PC_RESP,% of respondents
