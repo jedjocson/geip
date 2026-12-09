@@ -40,7 +40,8 @@ pipeline rather than a complex frontend.
 - Eurostat dissemination API (SDMX 3.0, no key). Dataset `tin00098`: individuals using the internet for
   selling goods or services, % of individuals. Dataset `isoc_bde15ag`: percentage of the ICT sector in gross
   value added (ICT total, ICT manufacturing, ICT services). Dataset `isoc_eb_ain2`: enterprises' use of
-  artificial intelligence, % of enterprises with 10 or more persons employed.
+  artificial intelligence, % of enterprises with 10 or more persons employed. Dataset `lc_lci_lev`: hourly labour
+  costs in information and communication, in euros.
 
 ## Features
 - Automated ingestion: fetch from the WTO and Eurostat APIs on a schedule. Preserve raw responses and ingestion timestamps.
@@ -66,7 +67,9 @@ online dashboard can read it; everything else runs locally.
   value added (`ESTAT.ISOC_BDE15AG.ICT`, with `.C_ICT` manufacturing and `.G-U_ICT` services, 2014 onwards), and
   enterprises using AI (`ESTAT.ISOC_EB_AIN2.E_AI_TANY`, with `.E_AI_P1ANY` AI for at least one purpose,
   `.E_AI_EC` ever considered AI and `.E_AI_ADOWN` AI developed by own employees; 2021, then 2023 onwards;
-  no data for Switzerland or the UK).
+  no data for Switzerland or the UK), and hourly labour costs in information and communication
+  (`ESTAT.LC_LCI_LEV.D1_D4_MD5`, with `.D11` wages and salaries, `.D12_D4_MD5` non-wage costs and
+  `.D2-D4_MD5_RAT` the non-wage share in %; 2008, 2012, 2016, then yearly from 2020).
 - Expand to more countries, service categories or Eurostat indicators once the pipeline is reliable: they are
   query parameters in `fetch_wto.py` and `fetch_eurostat.py`.
 
@@ -93,6 +96,10 @@ first unless `--no-fetch`. Everything else is built by dbt.
 - `isoc_eb_ain2`: indicators `E_AI_TANY`, `E_AI_P1ANY`, `E_AI_EC` and `E_AI_ADOWN`, unit `PC_ENT`, enterprises with
   10 or more persons employed (`size_emp` `GE10`) in all activities except agriculture, mining and finance
   (`nace_r2` `C10-S951_X_K`), 2021 onwards. Not for Switzerland or the UK: the API rejects them for this dataset.
+- `lc_lci_lev`: `lcstruct` `D1_D4_MD5` (total labour cost), `D11` (wages and salaries), `D12_D4_MD5` (non-wage
+  costs) and `D2-D4_MD5_RAT` (share of non-wage costs), `nace_r2` `J` (information and communication), unit `EUR`,
+  2008 onwards. Eurostat files the non-wage share under `EUR` although it's a percentage; the `indicator_units`
+  seed gives it the unit `% of labour costs`.
 
 It saves each SDMX-CSV response unchanged to `datasources/eurostat/<dataset>.csv`; a failed download keeps the
 previous file and doesn't stop the other datasets. The datasets are listed in `DATASETS` in `fetch_eurostat.py`.
@@ -110,8 +117,9 @@ Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
   codes are mapped to ISO3 with the `wto_country_codes` seed (from the API's `/reporters` list), only partner
   World is kept, values are converted from million US$ to US$, and the indicator is named `WTO.BAT_BV_M.SI`.
   Eurostat geo codes are mapped to ISO3 with the `eurostat_country_codes` seed (`EL` = Greece, `UK` = United
-  Kingdom; aggregates such as `EU27_2020` are not mapped), values are kept as published (0–100), and the
-  indicator is named `ESTAT.<indic_is>.<ind_type>.<unit>`. Both sources are unioned into one set of country,
+  Kingdom; aggregates such as `EU27_2020` are not mapped), values are kept as published (percentages
+  0–100, labour costs in euros per hour), and indicators are named as in the `eurostat_indicator_code` macro,
+  e.g. `ESTAT.I_IUSELL.IND_TOTAL.PC_IND` or `ESTAT.LC_LCI_LEV.D11`. Both sources are unioned into one set of country,
   indicator and observation models. The `indicator_units` seed gives the unit.
 - `core.*`: `country`, `indicator`, `observation` (current value for the selected countries and years) and
   `observation_history` (previous values when a newer download revises a number).
@@ -123,7 +131,8 @@ Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
   countries, indicators and files, ISO3 country-code format, year range, known units (warns), observations
   trace to loaded downloads, loaded downloads reconcile with their raw rows, values between 0 and US$1
   trillion, every WTO economy maps to ISO3, WTO units are million US$, every Eurostat geo maps to ISO3,
-  Eurostat percentages are between 0 and 100.
+  Eurostat percentages are between 0 and 100,
+  Eurostat hourly labour costs are between 0 and 200 euros.
 
 dbt runs as the last job of the weekly refresh workflow; a failing test fails the run.
 
@@ -161,7 +170,7 @@ flowchart LR
 
 | Step | What happens | Why it matters |
 |---|---|---|
-| **1. Fetch** (`fetch_wto`, `fetch_eurostat`) | Downloads the newest ICT services imports figures from the WTO, and online-selling, ICT-sector-share and AI-adoption figures from Eurostat. | Gets us the latest published numbers. |
+| **1. Fetch** (`fetch_wto`, `fetch_eurostat`) | Downloads the newest ICT services imports figures from the WTO, and online-selling, ICT-sector-share, AI-adoption and labour-cost figures from Eurostat. | Gets us the latest published numbers. |
 | **2. Load** (`ingest_wto`, `ingest_eurostat`) | Copies each download into the database, untouched. Downloads whose data hasn't changed are skipped. | Keeps an exact record of what each source sent us, so any number can be traced back to its source download. |
 | **3. Build and check** (`dbt-build`) | Cleans the raw data, builds the ready-to-chart tables that the dashboard reads, and runs about 45 automatic quality checks. | If a check fails (for example, a country appears twice for the same year), the job stops and shows as failed, instead of putting wrong numbers on a dashboard. |
 

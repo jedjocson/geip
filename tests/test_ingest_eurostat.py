@@ -22,6 +22,7 @@ from test_ingest_wto import write as write_wto  # noqa: E402
 IND = "ESTAT.I_IUSELL.IND_TOTAL.PC_IND"
 HEADER = list(ingest_eurostat.columns("tin00098"))
 ICT_HEADER = list(ingest_eurostat.columns("isoc_bde15ag"))
+LCI_HEADER = list(ingest_eurostat.columns("lc_lci_lev"))
 AI_HEADER = list(ingest_eurostat.columns("isoc_eb_ain2"))
 NACE = "Statistical classification of economic activities in the European Community (NACE Rev. 2)"
 
@@ -138,6 +139,48 @@ def write_ai(root: Path, rows=None) -> Path:
     return write(root, ai_rows() if rows is None else rows, AI_HEADER, dataset="isoc_eb_ain2")
 
 
+LCI_LABELS = {
+    "D1_D4_MD5": "Labour cost for LCI (compensation of employees plus taxes minus subsidies)",
+    "D11": "Wages and salaries (total)",
+    "D2-D4_MD5_RAT": "Share of non-wage costs (%)",
+}
+
+
+def lci_rec(lcstruct="D1_D4_MD5", geo="DK", year="2024", value="61.5", name="Denmark"):
+    r = {h: "" for h in LCI_HEADER}
+    r.update({
+        "STRUCTURE": "dataflow",
+        "STRUCTURE_ID": "ESTAT:LC_LCI_LEV(1.0)",
+        "STRUCTURE_NAME": "Labour cost levels by NACE Rev. 2 activity",
+        "freq": "A",
+        "Time frequency": "Annual",
+        "unit": "EUR",
+        "Unit of measure": "Euro",
+        "lcstruct": lcstruct,
+        "Labour costs structure": LCI_LABELS[lcstruct],
+        "nace_r2": "J",
+        NACE: "Information and communication",
+        "geo": geo,
+        "Geopolitical entity (reporting)": name,
+        "TIME_PERIOD": year,
+        "OBS_VALUE": value,
+    })
+    return r
+
+
+def lci_rows():
+    return [
+        lci_rec(),
+        lci_rec(lcstruct="D11", value="54.5"),
+        lci_rec(lcstruct="D2-D4_MD5_RAT", value="11.2"),
+        lci_rec(geo="PL", name="Poland", value="26.3"),
+    ]
+
+
+def write_lci(root: Path, rows=None) -> Path:
+    return write(root, lci_rows() if rows is None else rows, LCI_HEADER, dataset="lc_lci_lev")
+
+
 def write(root: Path, rows=None, header=None, dataset="tin00098") -> Path:
     path = root / fetch_eurostat.FOLDER / fetch_eurostat.DATASETS[dataset].filename
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -179,6 +222,14 @@ def test_parse_ai(tmp_path):
     with pytest.raises(ValueError, match="duplicate"):
         parse(write_ai(tmp_path, [ai_rec(), ai_rec()]), "isoc_eb_ain2")
     assert len(parse(write_ai(tmp_path, [ai_rec(), ai_rec(size="GE250")]), "isoc_eb_ain2").rows) == 2
+
+
+def test_parse_labour_costs(tmp_path):
+    p = parse(write_lci(tmp_path), "lc_lci_lev")
+    assert len(p.rows) == 4
+    assert {"lcstruct", "nace_r2", "unit"} <= set(p.columns) and "indic_is" not in p.columns
+    with pytest.raises(ValueError, match="duplicate"):
+        parse(write_lci(tmp_path, [lci_rec(), lci_rec()]), "lc_lci_lev")
 
 
 def test_parse_rejects_another_datasets_file(tmp_path):
@@ -229,8 +280,9 @@ def test_main_fetches_unless_told_not_to(tmp_path, monkeypatch, argv, fetched):
     write(tmp_path)
     write_ict(tmp_path)
     write_ai(tmp_path)
+    write_lci(tmp_path)
     assert ingest_eurostat.main([*argv, "--dry-run", "--sources", str(tmp_path)]) == 0
-    assert calls == ([(tmp_path, "tin00098"), (tmp_path, "isoc_bde15ag"), (tmp_path, "isoc_eb_ain2")]
+    assert calls == ([(tmp_path, d) for d in ("tin00098", "isoc_bde15ag", "isoc_eb_ain2", "lc_lci_lev")]
                      if fetched else [])
 
 
@@ -262,6 +314,10 @@ def load_ict(conn, root, rows=None, **kw):
 
 def load_ai(conn, root, rows=None, **kw):
     return ingest_eurostat.load(conn, parse(write_ai(root, rows), "isoc_eb_ain2"), **kw)
+
+
+def load_lci(conn, root, rows=None, **kw):
+    return ingest_eurostat.load(conn, parse(write_lci(root, rows), "lc_lci_lev"), **kw)
 
 
 def files(conn):
@@ -307,8 +363,9 @@ def test_main_creates_the_eurostat_table_in_an_existing_database(conn, tmp_path,
     write(tmp_path)
     write_ict(tmp_path)
     write_ai(tmp_path)
+    write_lci(tmp_path)
     assert ingest_eurostat.main(["--no-fetch", "--sources", str(tmp_path)]) == 0
-    assert files(conn) == [("eurostat", "loaded", 4, 4)] * 3
+    assert files(conn) == [("eurostat", "loaded", 4, 4)] * 4
 
 
 def test_both_datasets_share_the_raw_table(conn, tmp_path):
@@ -363,6 +420,24 @@ def test_schema_upgrades_a_table_without_size_emp(conn, tmp_path):
     assert conn.execute(
         "SELECT count(*) FROM pg_indexes WHERE schemaname = 'raw' AND indexname = 'eurostat_observations_key'"
     ).fetchone() == (0,)
+
+
+def test_schema_upgrades_a_table_without_lcstruct(conn, tmp_path):
+    # The isoc_eb_ain2-era table: no lcstruct columns, and a unique index that doesn't cover lcstruct.
+    conn.execute("DROP INDEX raw.eurostat_observations_dims_key")
+    conn.execute("ALTER TABLE raw.eurostat_observations DROP COLUMN lcstruct, DROP COLUMN lcstruct_label")
+    conn.execute("""CREATE UNIQUE INDEX eurostat_observations_series_key ON raw.eurostat_observations (
+        file_id, structure_id, freq, coalesce(indic_is, ''), coalesce(unit, ''), coalesce(ind_type, ''),
+        coalesce(size_emp, ''), coalesce(nace_r2, ''), geo, time_period)""")
+    load_ai(conn, tmp_path / "ai")
+    conn.commit()
+    ingest_eurostat.ensure_columns(conn)
+    assert load_ai(conn, tmp_path / "ai") == "skipped"  # hash of the isoc_eb_ain2 file unchanged
+    assert load_lci(conn, tmp_path / "lci") == "loaded"  # same unit and nace_r2, told apart by lcstruct
+    assert conn.execute(
+        """SELECT indexname FROM pg_indexes WHERE schemaname = 'raw' AND tablename = 'eurostat_observations'
+           AND indexdef LIKE 'CREATE UNIQUE%'"""
+    ).fetchall() == [("eurostat_observations_dims_key",)]
 
 
 # --------------------------------------------------------------------------- dbt
@@ -421,6 +496,35 @@ def test_dbt_builds_ai(conn, tmp_path):
     assert core(conn, """SELECT country_code, year, enterprises_using_ai_pct FROM marts.mart_country_year_wide
                          WHERE enterprises_using_ai_pct IS NOT NULL ORDER BY 1, 2""") == [
         ("DNK", 2023, 15.17), ("DNK", 2024, 27.58), ("POL", 2024, 5.90)]
+
+
+def test_dbt_builds_labour_costs(conn, tmp_path):
+    load_lci(conn, tmp_path / "lci")
+    build(conn, DB_URL)
+
+    assert core(conn, """SELECT indicator_code, indicator_name, unit FROM core.indicator
+                         WHERE indicator_code LIKE 'ESTAT.LC_LCI_LEV.%' ORDER BY 1""") == [
+        ("ESTAT.LC_LCI_LEV.D11", "Labour cost levels by NACE Rev. 2 activity - Wages and salaries (total), "
+         "Information and communication", "EUR per hour"),
+        ("ESTAT.LC_LCI_LEV.D1_D4_MD5", "Labour cost levels by NACE Rev. 2 activity - Labour cost for LCI "
+         "(compensation of employees plus taxes minus subsidies), Information and communication", "EUR per hour"),
+        ("ESTAT.LC_LCI_LEV.D2-D4_MD5_RAT", "Labour cost levels by NACE Rev. 2 activity - Share of non-wage costs (%), "
+         "Information and communication", "% of labour costs"),
+    ]
+    assert core(conn, """SELECT country_code, ict_labour_cost_eur_per_hour FROM marts.mart_country_year_wide
+                         WHERE ict_labour_cost_eur_per_hour IS NOT NULL ORDER BY 1""") == [("DNK", 61.5), ("POL", 26.3)]
+
+
+@pytest.mark.parametrize("rec, check", [
+    (lci_rec(value="250"), "assert_eurostat_labour_costs_in_range"),
+    (lci_rec(lcstruct="D2-D4_MD5_RAT", value="120"), "assert_eurostat_percentages_in_range"),
+])
+def test_dbt_fails_on_labour_costs_out_of_range(conn, tmp_path, rec, check):
+    load_lci(conn, tmp_path / "lci", [rec])
+    conn.commit()
+    r = run_dbt(DB_URL, "build")
+    assert r.returncode != 0
+    assert check in r.stdout
 
 
 def test_dbt_fails_on_ai_out_of_range(conn, tmp_path):

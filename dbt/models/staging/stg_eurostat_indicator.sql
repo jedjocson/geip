@@ -3,6 +3,8 @@
 select distinct on (1)
     {{ eurostat_indicator_code('o') }} as indicator_code,
     case
+        when o.lcstruct is not null  -- not unit_label: Eurostat files the non-wage share (a %) under EUR
+            then trim(o.structure_name) || ' - ' || trim(o.lcstruct_label) || ', ' || trim(o.nace_r2_label)
         when o.size_emp is not null
             then trim(o.indic_is_label) || ' - ' || trim(o.size_emp_label) || ', ' || trim(o.nace_r2_label)
                  || ' (' || trim(o.unit_label) || ')'

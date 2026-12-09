@@ -9,6 +9,10 @@ isoc_eb_ain2  Enterprises' use of artificial intelligence, % of enterprises with
               (nace_r2=C10-S951_X_K): using at least one AI technology (E_AI_TANY), using AI for at
               least one purpose (E_AI_P1ANY), ever considered using AI (E_AI_EC), AI developed by
               own employees (E_AI_ADOWN). 2021 onwards (the survey skipped 2022).
+lc_lci_lev    Hourly labour costs in information and communication (nace_r2=J), in euros (unit=EUR):
+              total labour cost (lcstruct=D1_D4_MD5), wages and salaries (D11), non-wage costs
+              (D12_D4_MD5), and the share of non-wage costs (D2-D4_MD5_RAT), which is a percentage
+              although Eurostat files it under unit EUR. 2008, 2012 and 2016, then yearly from 2020.
 
 All annual, for Denmark, Germany, Ireland, France, Italy, Poland, Sweden, Norway, Switzerland and
 the United Kingdom (no EU aggregates: dbt has no ISO3 code for them). isoc_eb_ain2 has no data for
@@ -97,6 +101,12 @@ DATASETS = {d.code: d for d in (
          "indic_is": "E_AI_TANY,E_AI_P1ANY,E_AI_EC,E_AI_ADOWN", "unit": "PC_ENT", "TIME_PERIOD": "ge:2021"},
         ("size_emp", "nace_r2", "indic_is", "unit"),
         countries="DK,DE,IE,FR,IT,PL,SE,NO",
+    ),
+    Dataset(
+        "lc_lci_lev", "*.*.*.*.*",
+        {"freq": "A", "unit": "EUR", "lcstruct": "D1_D4_MD5,D11,D12_D4_MD5,D2-D4_MD5_RAT", "nace_r2": "J",
+         "TIME_PERIOD": "ge:2008"},
+        ("unit", "lcstruct", "nace_r2"),
     ),
 )}
 

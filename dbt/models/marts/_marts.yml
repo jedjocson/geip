@@ -13,7 +13,7 @@ models:
         description: Country name.
         data_tests: [not_null]
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate), ESTAT.ISOC_EB_AIN2.E_AI_TANY (Eurostat dataset + AI indicator) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate), ESTAT.ISOC_EB_AIN2.E_AI_TANY (Eurostat dataset + AI indicator), ESTAT.LC_LCI_LEV.D11 (Eurostat dataset + labour cost component) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.
@@ -54,6 +54,8 @@ models:
         description: ICT sector (manufacturing and services) share of gross value added, % (Eurostat isoc_bde15ag, nace_r2 ICT; 0-100). Manufacturing and services alone are ESTAT.ISOC_BDE15AG.C_ICT and .G-U_ICT in the long marts.
       - name: enterprises_using_ai_pct
         description: Enterprises with 10+ persons employed using at least one AI technology, % of enterprises (Eurostat isoc_eb_ain2, E_AI_TANY, all activities except agriculture, mining and finance; 0-100, 2021 and 2023 onwards; no data for Switzerland or the UK). AI for at least one purpose, ever considered AI and AI developed in-house are ESTAT.ISOC_EB_AIN2.E_AI_P1ANY, .E_AI_EC and .E_AI_ADOWN in the long marts.
+      - name: ict_labour_cost_eur_per_hour
+        description: Average hourly labour cost in information and communication (NACE J), euros (Eurostat lc_lci_lev, D1_D4_MD5; 2008, 2012, 2016, then yearly from 2020; Switzerland and the UK only up to 2016 at most). Wages and salaries, non-wage costs and the non-wage share are ESTAT.LC_LCI_LEV.D11, .D12_D4_MD5 and .D2-D4_MD5_RAT in the long marts.
       - name: english_speakers_pct
         description: Respondents who speak English as mother tongue or another language, % (Special Eurobarometer 540; 0-100, survey years only, EU countries only).
 
@@ -66,7 +68,7 @@ models:
       - name: country_name
         description: Country name.
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate), ESTAT.ISOC_EB_AIN2.E_AI_TANY (Eurostat dataset + AI indicator) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate), ESTAT.ISOC_EB_AIN2.E_AI_TANY (Eurostat dataset + AI indicator), ESTAT.LC_LCI_LEV.D11 (Eurostat dataset + labour cost component) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.

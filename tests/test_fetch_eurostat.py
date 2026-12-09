@@ -86,6 +86,15 @@ def test_ai_query_leaves_out_countries_it_lacks():
     assert ai.required == ("STRUCTURE_ID", "freq", "size_emp", "nace_r2", "indic_is", "unit", "geo", "TIME_PERIOD", "OBS_VALUE")
 
 
+def test_labour_cost_query():
+    lci = fetch_eurostat.DATASETS["lc_lci_lev"]
+    assert lci.url == "https://ec.europa.eu/eurostat/api/dissemination/sdmx/3.0/data/dataflow/ESTAT/lc_lci_lev/1.0/*.*.*.*.*"
+    assert lci.params["c[geo]"] == "DK,DE,IE,FR,IT,PL,SE,NO,CH,UK"
+    assert lci.params["c[lcstruct]"] == "D1_D4_MD5,D11,D12_D4_MD5,D2-D4_MD5_RAT"
+    assert lci.params["c[nace_r2]"] == "J" and lci.params["c[unit]"] == "EUR"
+    assert lci.required == ("STRUCTURE_ID", "freq", "unit", "lcstruct", "nace_r2", "geo", "TIME_PERIOD", "OBS_VALUE")
+
+
 def test_download_retries_5xx_then_succeeds():
     s = FakeSession(FakeResponse(503), requests.ConnectionError("boom"), FakeResponse())
     assert fetch_eurostat.download(TIN, session=s) == GOOD

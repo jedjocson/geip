@@ -82,12 +82,20 @@ DIMENSIONS = {
         "unit": "unit",
         "Unit of measure": "unit_label",
     },
+    "lc_lci_lev": {
+        "unit": "unit",
+        "Unit of measure": "unit_label",
+        "lcstruct": "lcstruct",
+        "Labour costs structure": "lcstruct_label",
+        "nace_r2": "nace_r2",
+        "Statistical classification of economic activities in the European Community (NACE Rev. 2)": "nace_r2_label",
+    },
 }
 # raw.eurostat_observations columns in table order (file_id aside).
 TABLE_ORDER = (
     "structure", "structure_id", "structure_name", "freq", "freq_label",
     "indic_is", "indic_is_label", "unit", "unit_label", "ind_type", "ind_type_label",
-    "size_emp", "size_emp_label", "nace_r2", "nace_r2_label",
+    "size_emp", "size_emp_label", "lcstruct", "lcstruct_label", "nace_r2", "nace_r2_label",
     "geo", "geo_label", "time_period", "time_period_label", "obs_value", "obs_value_label",
     "obs_flag", "obs_flag_label", "conf_status", "conf_status_label",
 )
@@ -162,7 +170,7 @@ def parse(path: Path, dataset: str) -> Parsed:
 
 
 def ensure_columns(conn) -> None:
-    """Apply schema.sql if raw.eurostat_observations predates a column (e.g. size_emp for isoc_eb_ain2).
+    """Apply schema.sql if raw.eurostat_observations predates a column (e.g. lcstruct for lc_lci_lev).
 
     ensure_schema only notices missing tables; schema.sql upgrades an existing table in place.
     """

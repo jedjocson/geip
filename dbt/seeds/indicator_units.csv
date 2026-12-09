@@ -8,6 +8,10 @@ ESTAT.ISOC_EB_AIN2.E_AI_TANY,% of enterprises
 ESTAT.ISOC_EB_AIN2.E_AI_P1ANY,% of enterprises
 ESTAT.ISOC_EB_AIN2.E_AI_EC,% of enterprises
 ESTAT.ISOC_EB_AIN2.E_AI_ADOWN,% of enterprises
+ESTAT.LC_LCI_LEV.D1_D4_MD5,EUR per hour
+ESTAT.LC_LCI_LEV.D11,EUR per hour
+ESTAT.LC_LCI_LEV.D12_D4_MD5,EUR per hour
+ESTAT.LC_LCI_LEV.D2-D4_MD5_RAT,% of labour costs
 EB.ENGLISH.TOTAL.PC_RESP,% of respondents
 EB.ENGLISH.MOTHER_TONGUE.PC_RESP,% of respondents
 EB.ENGLISH.FOREIGN.PC_RESP,% of respondents
