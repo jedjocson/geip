@@ -29,6 +29,10 @@ AI = "ESTAT.ISOC_EB_AIN2.E_AI_TANY"  # enterprises (10+ employees) using at leas
 AI_PURPOSE = "ESTAT.ISOC_EB_AIN2.E_AI_P1ANY"  # ... using AI for at least one business purpose ...
 AI_OWN = "ESTAT.ISOC_EB_AIN2.E_AI_ADOWN"  # ... whose AI was developed by own employees ...
 AI_CONSIDERED = "ESTAT.ISOC_EB_AIN2.E_AI_EC"  # ... that ever considered using AI (tooltips only)
+LABOUR = "ESTAT.LC_LCI_LEV.D1_D4_MD5"  # hourly labour cost in information and communication, EUR ...
+LABOUR_WAGES = "ESTAT.LC_LCI_LEV.D11"  # ... of which wages and salaries ...
+LABOUR_NONWAGE = "ESTAT.LC_LCI_LEV.D12_D4_MD5"  # ... and non-wage costs, EUR ...
+LABOUR_NONWAGE_SHARE = "ESTAT.LC_LCI_LEV.D2-D4_MD5_RAT"  # ... and their share, % (tooltips only)
 
 HIGHLIGHT = "#257de0"  # categorical slot 1; every single-series mark uses it
 # The theme is pinned to light in .streamlit/config.toml, so these are light-surface steps.
@@ -139,6 +143,7 @@ unit_of = long.drop_duplicates("indicator_code").set_index("indicator_code")[["u
 # Added after the other series: until the pipeline has loaded it, hide it rather than fail.
 has_gva = ICT_GVA in unit_of.index
 has_ai = AI in unit_of.index
+has_labour = LABOUR in unit_of.index
 
 st.title("Which countries should we target for client acquisition?")
 st.markdown(
@@ -179,6 +184,9 @@ for code in picked:
     ai = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == AI)]
     last_ai = ai.sort_values("year").tail(1)
     ai_year = int(last_ai["year"].iloc[0]) if len(last_ai) else None
+    lab = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == LABOUR)]
+    last_lab = lab.sort_values("year").tail(1)
+    lab_year = int(last_lab["year"].iloc[0]) if len(last_lab) else None
 
     def part(indicator: str, year: int | None) -> float | None:  # a related series in the same year as the headline
         v = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == indicator)
@@ -202,6 +210,11 @@ for code in picked:
         "ai_purpose_pct": part(AI_PURPOSE, ai_year),
         "ai_own_pct": part(AI_OWN, ai_year),
         "ai_considered_pct": part(AI_CONSIDERED, ai_year),
+        "labour_eur": last_lab["value"].iloc[0] if len(last_lab) else None,
+        "labour_year": lab_year,
+        "labour_wages_eur": part(LABOUR_WAGES, lab_year),
+        "labour_nonwage_eur": part(LABOUR_NONWAGE, lab_year),
+        "labour_nonwage_pct": part(LABOUR_NONWAGE_SHARE, lab_year),
         "english_pct": eng["value"].iloc[0] if len(eng) else None,
         "years_behind": int(y1 - last_imp["year"].iloc[0]) if len(last_imp) else None,
     })
@@ -226,13 +239,14 @@ st.caption(
     "the first and last year in the period. Click a column header to sort."
 )
 missing = [name for name, has in (("ICT share of GVA (Eurostat isoc_bde15ag)", has_gva),
-                                  ("AI adoption (Eurostat isoc_eb_ain2)", has_ai)) if not has]
+                                  ("AI adoption (Eurostat isoc_eb_ain2)", has_ai),
+                                  ("ICT labour costs (Eurostat lc_lci_lev)", has_labour)) if not has]
 if missing:
     st.caption(f"{' and '.join(missing)} {'isn' if len(missing) == 1 else 'aren'}'t loaded yet; "
                f"{'it appears' if len(missing) == 1 else 'they appear'} after the next pipeline run.")
 shown = ["country_name", "imports_bn", "imports_year", "growth_pa", "last_yoy", "selling_pct", "selling_year",
          *(["gva_pct", "gva_year"] if has_gva else []), *(["ai_pct", "ai_year"] if has_ai else []),
-         "english_pct", "years_behind"]
+         *(["labour_eur", "labour_year"] if has_labour else []), "english_pct", "years_behind"]
 st.dataframe(
     short[shown],
     hide_index=True,
@@ -256,6 +270,11 @@ st.dataframe(
                                                   help="% of enterprises with 10+ employees using at least one AI "
                                                        "technology (Eurostat). No data for Switzerland or the UK."),
         "ai_year": st.column_config.NumberColumn("Year   ", format="%d"),
+        "labour_eur": st.column_config.NumberColumn("ICT labour cost (€/h)", format="€%.1f",
+                                                    help="Average hourly labour cost in information and communication "
+                                                         "(Eurostat). High: clients who can pay more, and who may save by "
+                                                         "outsourcing. Low: cheaper local competition."),
+        "labour_year": st.column_config.NumberColumn("Year    ", format="%d"),
         "english_pct": st.column_config.ProgressColumn("Speak English (%)", format="%.0f%%", min_value=0, max_value=100,
                                                        help="Special Eurobarometer 540 (2023); EU countries only"),
         "years_behind": st.column_config.NumberColumn("Years behind", format="%d",
@@ -277,7 +296,8 @@ if len(sc):
                  alt.Tooltip("growth_pa:Q", title="Growth / yr (%)", format="+.1f"),
                  alt.Tooltip("selling_pct:Q", title="Sell online (%)", format=".0f"),
                  *([alt.Tooltip("gva_pct:Q", title="ICT share of GVA (%)", format=".1f")] if has_gva else []),
-                 *([alt.Tooltip("ai_pct:Q", title="Enterprises using AI (%)", format=".0f")] if has_ai else [])],
+                 *([alt.Tooltip("ai_pct:Q", title="Enterprises using AI (%)", format=".0f")] if has_ai else []),
+                 *([alt.Tooltip("labour_eur:Q", title="ICT labour cost (€/h)", format=".1f")] if has_labour else [])],
     )
     labels = alt.Chart(sc).mark_text(align="left", dx=9, color=INK).encode(x="imports_bn:Q", y="growth_pa:Q", text="country_name:N")
     rule_color = RULE
@@ -349,6 +369,32 @@ if has_ai:
         if len(ai):
             st.altair_chart(trend_chart(ai, focus, "% of enterprises", ".0f"), width="stretch")
 
+if has_labour:
+    c7, c8 = st.columns(2)
+    old = [n for c, n in (("CHE", "Switzerland"), ("GBR", "the UK")) if c in picked]
+    old_note = (f"Eurostat's latest figures for {' and '.join(old)} are from 2016 or earlier; check the year."
+                if old else "")
+    with c7:
+        st.subheader("ICT labour costs")
+        st.caption(f"Average hourly labour cost in information and communication, latest year up to {y1}, euros "
+                   f"per hour, annual. Not a ranking: high costs mean clients who can pay more and may save by "
+                   f"outsourcing; low costs mean cheaper local competition. {old_note}")
+        d = short.dropna(subset=["labour_eur"])
+        st.altair_chart(ranked_bars(d, "labour_eur", "EUR per hour", ",.0f", [
+            alt.Tooltip("labour_wages_eur:Q", title="of which wages and salaries (€/h)", format=".1f"),
+            alt.Tooltip("labour_nonwage_eur:Q", title="of which non-wage costs (€/h)", format=".1f"),
+            alt.Tooltip("labour_nonwage_pct:Q", title="Non-wage share (%)", format=".1f"),
+            alt.Tooltip("labour_year:O", title="Year"),
+        ]), width="stretch")
+    with c8:
+        st.subheader("ICT labour costs over time")
+        st.caption("Euros per hour, not adjusted for inflation. Eurostat publishes 2008, 2012 and 2016, then every "
+                   "year from 2020; gaps are drawn as straight lines.")
+        lab = in_period[in_period["indicator_code"] == LABOUR][["country_name", "year", "value"]].copy()
+        lab["y"] = lab["value"]
+        if len(lab):
+            st.altair_chart(trend_chart(lab, focus, "EUR per hour", ",.0f"), width="stretch")
+
 st.subheader("Momentum")
 indexed = st.toggle(f"Index to {y0} = 100 (compare growth rather than size)", value=True)
 imp = in_period[in_period["indicator_code"] == IMPORTS][["country_name", "year", "value"]].copy()
@@ -385,6 +431,11 @@ with st.expander("About the data"):
   image generation, image recognition, machine learning, automation, autonomous machines), annual from 2021,
   no 2022 survey. Tooltips add enterprises using AI for at least one business purpose, whose AI was built by their
   own staff, and that ever considered using AI. No data for Switzerland or the UK.
+- **ICT labour cost**: Eurostat `lc_lci_lev`, average hourly labour cost (wages and salaries plus employers' social
+  contributions and other non-wage costs, minus subsidies) in information and communication (NACE J), in euros,
+  not adjusted for inflation. 2008, 2012 and 2016, then yearly from 2020; Switzerland and the UK stop at 2016 or
+  earlier. Tooltips split it into wages and non-wage costs. Countries outside the euro area move with their
+  exchange rate too.
 - **Speak English**: Special Eurobarometer 540 (2023), % of respondents who speak English as mother tongue or
   another language. EU countries only, so Norway, Switzerland and the UK have no value.
 - **What the data doesn't say**: imports measure cross-border purchases only, not a country's whole ICT market,
@@ -394,7 +445,7 @@ with st.expander("About the data"):
     fresh = latest[latest["country_code"].isin(picked)].merge(
         names.rename("country_name"), left_on="country_code", right_index=True)
     fresh = fresh.pivot_table(index="country_name", columns="indicator_code", values="year", aggfunc="max")
-    series = {IMPORTS: "ICT imports", SELLING: "Selling online", ICT_GVA: "ICT share of GVA", AI: "Use AI",
+    series = {IMPORTS: "ICT imports", SELLING: "Selling online", ICT_GVA: "ICT share of GVA", AI: "Use AI", LABOUR: "ICT labour cost",
               ENGLISH: "Speak English"}
     fresh = fresh.rename(columns=series)
     st.markdown("Latest year available per series:")
