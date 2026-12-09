@@ -25,6 +25,10 @@ ENGLISH = "EB.ENGLISH.TOTAL.PC_RESP"
 ICT_GVA = "ESTAT.ISOC_BDE15AG.ICT"  # ICT sector share of gross value added: total ...
 ICT_GVA_MANUF = "ESTAT.ISOC_BDE15AG.C_ICT"  # ... manufacturing ...
 ICT_GVA_SERV = "ESTAT.ISOC_BDE15AG.G-U_ICT"  # ... and services (tooltips only)
+AI = "ESTAT.ISOC_EB_AIN2.E_AI_TANY"  # enterprises (10+ employees) using at least one AI technology
+AI_PURPOSE = "ESTAT.ISOC_EB_AIN2.E_AI_P1ANY"  # ... using AI for at least one business purpose ...
+AI_OWN = "ESTAT.ISOC_EB_AIN2.E_AI_ADOWN"  # ... whose AI was developed by own employees ...
+AI_CONSIDERED = "ESTAT.ISOC_EB_AIN2.E_AI_EC"  # ... that ever considered using AI (tooltips only)
 
 HIGHLIGHT = "#257de0"  # categorical slot 1; every single-series mark uses it
 # The theme is pinned to light in .streamlit/config.toml, so these are light-surface steps.
@@ -134,6 +138,7 @@ names = imports_all.drop_duplicates("country_code").set_index("country_code")["c
 unit_of = long.drop_duplicates("indicator_code").set_index("indicator_code")[["unit", "frequency"]]
 # Added after the other series: until the pipeline has loaded it, hide it rather than fail.
 has_gva = ICT_GVA in unit_of.index
+has_ai = AI in unit_of.index
 
 st.title("Which countries should we target for client acquisition?")
 st.markdown(
@@ -171,10 +176,13 @@ for code in picked:
     last_sell = sell.sort_values("year").tail(1)
     last_gva = gva.sort_values("year").tail(1)
     gva_year = int(last_gva["year"].iloc[0]) if len(last_gva) else None
+    ai = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == AI)]
+    last_ai = ai.sort_values("year").tail(1)
+    ai_year = int(last_ai["year"].iloc[0]) if len(last_ai) else None
 
-    def gva_part(indicator: str) -> float | None:  # manufacturing / services in the same year as the total
+    def part(indicator: str, year: int | None) -> float | None:  # a related series in the same year as the headline
         v = in_period[(in_period["country_code"] == code) & (in_period["indicator_code"] == indicator)
-                      & (in_period["year"] == gva_year)]["value"]
+                      & (in_period["year"] == year)]["value"]
         return v.iloc[0] if len(v) else None
 
     rows.append({
@@ -187,8 +195,13 @@ for code in picked:
         "selling_year": int(last_sell["year"].iloc[0]) if len(last_sell) else None,
         "gva_pct": last_gva["value"].iloc[0] if len(last_gva) else None,
         "gva_year": gva_year,
-        "gva_manuf_pct": gva_part(ICT_GVA_MANUF),
-        "gva_serv_pct": gva_part(ICT_GVA_SERV),
+        "gva_manuf_pct": part(ICT_GVA_MANUF, gva_year),
+        "gva_serv_pct": part(ICT_GVA_SERV, gva_year),
+        "ai_pct": last_ai["value"].iloc[0] if len(last_ai) else None,
+        "ai_year": ai_year,
+        "ai_purpose_pct": part(AI_PURPOSE, ai_year),
+        "ai_own_pct": part(AI_OWN, ai_year),
+        "ai_considered_pct": part(AI_CONSIDERED, ai_year),
         "english_pct": eng["value"].iloc[0] if len(eng) else None,
         "years_behind": int(y1 - last_imp["year"].iloc[0]) if len(last_imp) else None,
     })
@@ -212,10 +225,14 @@ st.caption(
     f"Latest values within {y0}–{y1}. Growth is the average yearly change in ICT services imports between "
     "the first and last year in the period. Click a column header to sort."
 )
-if not has_gva:
-    st.caption("ICT share of GVA (Eurostat isoc_bde15ag) isn't loaded yet; it appears after the next pipeline run.")
+missing = [name for name, has in (("ICT share of GVA (Eurostat isoc_bde15ag)", has_gva),
+                                  ("AI adoption (Eurostat isoc_eb_ain2)", has_ai)) if not has]
+if missing:
+    st.caption(f"{' and '.join(missing)} {'isn' if len(missing) == 1 else 'aren'}'t loaded yet; "
+               f"{'it appears' if len(missing) == 1 else 'they appear'} after the next pipeline run.")
 shown = ["country_name", "imports_bn", "imports_year", "growth_pa", "last_yoy", "selling_pct", "selling_year",
-         *(["gva_pct", "gva_year"] if has_gva else []), "english_pct", "years_behind"]
+         *(["gva_pct", "gva_year"] if has_gva else []), *(["ai_pct", "ai_year"] if has_ai else []),
+         "english_pct", "years_behind"]
 st.dataframe(
     short[shown],
     hide_index=True,
@@ -235,6 +252,10 @@ st.dataframe(
                                                  help="ICT sector's share of the economy (gross value added, Eurostat). "
                                                       "High can mean tech-savvy buyers, but also strong local suppliers."),
         "gva_year": st.column_config.NumberColumn("Year  ", format="%d"),
+        "ai_pct": st.column_config.ProgressColumn("Use AI (%)", format="%.0f%%", min_value=0, max_value=100,
+                                                  help="% of enterprises with 10+ employees using at least one AI "
+                                                       "technology (Eurostat). No data for Switzerland or the UK."),
+        "ai_year": st.column_config.NumberColumn("Year   ", format="%d"),
         "english_pct": st.column_config.ProgressColumn("Speak English (%)", format="%.0f%%", min_value=0, max_value=100,
                                                        help="Special Eurobarometer 540 (2023); EU countries only"),
         "years_behind": st.column_config.NumberColumn("Years behind", format="%d",
@@ -255,7 +276,8 @@ if len(sc):
                  alt.Tooltip("imports_bn:Q", title="US$ bn", format=",.1f"),
                  alt.Tooltip("growth_pa:Q", title="Growth / yr (%)", format="+.1f"),
                  alt.Tooltip("selling_pct:Q", title="Sell online (%)", format=".0f"),
-                 *([alt.Tooltip("gva_pct:Q", title="ICT share of GVA (%)", format=".1f")] if has_gva else [])],
+                 *([alt.Tooltip("gva_pct:Q", title="ICT share of GVA (%)", format=".1f")] if has_gva else []),
+                 *([alt.Tooltip("ai_pct:Q", title="Enterprises using AI (%)", format=".0f")] if has_ai else [])],
     )
     labels = alt.Chart(sc).mark_text(align="left", dx=9, color=INK).encode(x="imports_bn:Q", y="growth_pa:Q", text="country_name:N")
     rule_color = RULE
@@ -302,6 +324,31 @@ if has_gva:
         if len(gva):
             st.altair_chart(trend_chart(gva, focus, "% of gross value added", ".0f"), width="stretch")
 
+if has_ai:
+    c5, c6 = st.columns(2)
+    ai_unit = f"{unit_of.loc[AI, 'unit']}, {unit_of.loc[AI, 'frequency']}"
+    no_ai_note = ("Eurostat has no AI figures for Switzerland or the UK."
+                  if {"CHE", "GBR"} & set(picked) else "")
+    with c5:
+        st.subheader("AI adoption")
+        st.caption(f"Enterprises with 10 or more employees using at least one AI technology, latest year up to "
+                   f"{y1}, {ai_unit}. A sign of how ready companies are to adopt new digital tools. {no_ai_note}")
+        d = short.dropna(subset=["ai_pct"])
+        st.altair_chart(ranked_bars(d, "ai_pct", "% of enterprises", ".0f", [
+            alt.Tooltip("ai_purpose_pct:Q", title="Use AI for a business purpose (%)", format=".1f"),
+            alt.Tooltip("ai_own_pct:Q", title="AI built by own staff (%)", format=".1f"),
+            alt.Tooltip("ai_considered_pct:Q", title="Ever considered AI (%)", format=".1f"),
+            alt.Tooltip("ai_year:O", title="Year"),
+        ]), width="stretch")
+    with c6:
+        st.subheader("AI adoption over time")
+        st.caption(f"Enterprises using at least one AI technology, {ai_unit}. The survey skipped 2022, so the "
+                   "line from 2021 to 2023 is drawn straight.")
+        ai = in_period[in_period["indicator_code"] == AI][["country_name", "year", "value"]].copy()
+        ai["y"] = ai["value"]
+        if len(ai):
+            st.altair_chart(trend_chart(ai, focus, "% of enterprises", ".0f"), width="stretch")
+
 st.subheader("Momentum")
 indexed = st.toggle(f"Index to {y0} = 100 (compare growth rather than size)", value=True)
 imp = in_period[in_period["indicator_code"] == IMPORTS][["country_name", "year", "value"]].copy()
@@ -333,6 +380,11 @@ with st.expander("About the data"):
   manufacturing plus ICT services (wholesale of ICT equipment, software publishing, telecoms, programming and
   consultancy, data processing and hosting, repair of computers). It measures where tech is produced, not
   bought. Ireland's share is inflated by multinationals booking profits there.
+- **Use AI**: Eurostat `isoc_eb_ain2`, % of enterprises with 10 or more persons employed, in all activities except
+  agriculture, mining and finance, that use at least one AI technology (text mining, speech recognition, text or
+  image generation, image recognition, machine learning, automation, autonomous machines), annual from 2021,
+  no 2022 survey. Tooltips add enterprises using AI for at least one business purpose, whose AI was built by their
+  own staff, and that ever considered using AI. No data for Switzerland or the UK.
 - **Speak English**: Special Eurobarometer 540 (2023), % of respondents who speak English as mother tongue or
   another language. EU countries only, so Norway, Switzerland and the UK have no value.
 - **What the data doesn't say**: imports measure cross-border purchases only, not a country's whole ICT market,
@@ -342,7 +394,8 @@ with st.expander("About the data"):
     fresh = latest[latest["country_code"].isin(picked)].merge(
         names.rename("country_name"), left_on="country_code", right_index=True)
     fresh = fresh.pivot_table(index="country_name", columns="indicator_code", values="year", aggfunc="max")
-    series = {IMPORTS: "ICT imports", SELLING: "Selling online", ICT_GVA: "ICT share of GVA", ENGLISH: "Speak English"}
+    series = {IMPORTS: "ICT imports", SELLING: "Selling online", ICT_GVA: "ICT share of GVA", AI: "Use AI",
+              ENGLISH: "Speak English"}
     fresh = fresh.rename(columns=series)
     st.markdown("Latest year available per series:")
     st.dataframe(fresh[[c for c in series.values() if c in fresh]], width="stretch")
