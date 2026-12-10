@@ -1,21 +1,23 @@
-"""Post to Slack what the last refresh changed, if anything.
+"""Post to Slack what the last refresh changed in the dashboard's wide mart, if anything.
 
-Runs after `dbt build` (.github/workflows/refresh.yml). A download changes something when it is in
-raw.files as loaded but not yet reported (notified_at is NULL). Unchanged downloads are skipped by the
-ingest scripts and never get a row, so a run that found nothing new posts nothing.
+Runs after `dbt build` (.github/workflows/refresh.yml). It compares marts.mart_country_year_wide, cell
+by cell, with notify.mart_country_year_wide_snapshot, the copy taken the last time it ran. Rows match on
+country_code and year; every column except country_code, country_name and year is an indicator.
 
-For the unreported downloads it counts, within what core covers (selected countries and years):
-  - new values: a country / indicator / year published for the first time
-  - revisions:  a value an earlier download had published, now different (core.observation_history)
-A new download with neither (e.g. it only changed values outside the selection) is marked reported
-without a message.
+  - new:     a cell with a value that was empty, or whose row or column wasn't in the snapshot
+  - revised: a cell whose value differs from the snapshot's (exact comparison)
+  - removed: a cell or row the snapshot had and the mart doesn't, e.g. the oldest year leaving the
+             10-year window. Reported as one line of counts; removals alone send no message.
+A column that is gone from the mart is ignored.
 
-Downloads are marked reported only after Slack accepted the message, so a failed post is retried by
-the next run. A failed dbt build skips this step; the next successful run reports them.
+The snapshot is replaced after Slack accepted the message, or when there was nothing to post. A failed
+post keeps it, so the next run reports the same changes. The first run (no snapshot yet) only takes the
+snapshot. dbt drops and recreates the marts schema, so the snapshot lives in its own notify schema.
+The workflow skips this step on backfill runs (start_year set), leaving the snapshot as it was.
 
 Usage:
     python notify_slack.py             # post if something changed (needs SLACK_WEBHOOK_URL)
-    python notify_slack.py --dry-run   # print the message, post nothing, mark nothing
+    python notify_slack.py --dry-run   # print the message; post nothing, keep the snapshot as it is
 
 Environment: DATABASE_URL (as for the ingest scripts) and SLACK_WEBHOOK_URL, a Slack incoming
 webhook. Without SLACK_WEBHOOK_URL the message is printed instead, as with --dry-run.
@@ -29,86 +31,129 @@ import argparse
 import logging
 import os
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 
 from ingest_wto import ROOT, connect, init_db
 
 log = logging.getLogger("notify_slack")
 
-MAX_LINES = 10  # per section; the rest is summarised as "and N more"
+MART = "marts.mart_country_year_wide"
+SNAPSHOT = "notify.mart_country_year_wide_snapshot"
+KEY = ("country_code", "year")
+NOT_INDICATORS = {"country_code", "country_name", "year"}
+MAX_LINES = 10  # revisions listed; the rest is summarised as "and N more"
 DASHBOARD_URL = "https://target-market-finder.streamlit.app"
+
+# Labels for the mart's columns. A column missing here is shown by its name.
+LABELS = {
+    "ict_services_imports_usd": "ICT services imports (US$)",
+    "ict_imports_from_phl_usd": "ICT imports from the Philippines (US$)",
+    "ict_imports_from_ind_usd": "ICT imports from India (US$)",
+    "ict_imports_from_vnm_usd": "ICT imports from Viet Nam (US$)",
+    "individuals_selling_online_pct": "Individuals selling online (%)",
+    "ict_sector_gva_pct": "ICT sector share of value added (%)",
+    "enterprises_using_ai_pct": "Enterprises using AI (%)",
+    "ict_labour_cost_eur_per_hour": "ICT labour cost (€/h)",
+    "english_speakers_pct": "English speakers (%)",
+}
 
 
 @dataclass
 class Revision:
     country: str
-    indicator: str
-    unit: str
+    column: str
     year: int
     old: float
     new: float
 
 
 @dataclass
-class Changes:
-    files: list[tuple[int, str, str]] = field(default_factory=list)  # file_id, source, path
-    new_values: list[tuple[str, int, int]] = field(default_factory=list)  # indicator, year, countries
-    revisions: list[Revision] = field(default_factory=list)
+class Diff:
+    columns: list[str] = field(default_factory=list)  # the mart's indicator columns, in order
+    new: Counter = field(default_factory=Counter)  # column -> new cells
+    revisions: list[Revision] = field(default_factory=list)  # biggest relative change first
+    removed_rows: Counter = field(default_factory=Counter)  # year -> rows gone
+    removed_cells: int = 0  # cells emptied in rows still there
 
-    @property
-    def new_count(self) -> int:
-        return sum(n for _, _, n in self.new_values)
-
-    def __bool__(self) -> bool:
-        return bool(self.new_values or self.revisions)
+    def __bool__(self) -> bool:  # worth a message
+        return bool(self.new or self.revisions)
 
 
-def find_changes(conn) -> Changes:
-    files = conn.execute(
-        """SELECT file_id, source, path FROM raw.files
-           WHERE status = 'loaded' AND notified_at IS NULL ORDER BY file_id"""
-    ).fetchall()
-    ids = [f[0] for f in files]
-    if not ids:
-        return Changes()
+# --------------------------------------------------------------------------- database
 
-    new_values = conn.execute(
-        """SELECT coalesce(i.indicator_name, v.indicator_code), v.year, count(*)
-           FROM staging.stg_observation_version v
-           JOIN core.observation o USING (country_code, indicator_code, year)
-           LEFT JOIN core.indicator i USING (indicator_code)
-           WHERE v.file_id = ANY(%s) AND v.version = 1
-           GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2""",
-        (ids,),
-    ).fetchall()
 
-    revisions = [Revision(*r) for r in conn.execute(
-        """SELECT coalesce(c.country_name, h.country_code), coalesce(i.indicator_name, h.indicator_code),
-                  coalesce(i.unit, ''), h.year, h.old_value, h.new_value
-           FROM core.observation_history h
-           LEFT JOIN core.country c USING (country_code)
-           LEFT JOIN core.indicator i USING (indicator_code)
-           WHERE h.new_file_id = ANY(%s)
-           -- biggest relative change first; a revision from or to 0 counts as biggest
-           ORDER BY abs(h.new_value - h.old_value) / nullif(abs(h.old_value), 0) DESC NULLS FIRST,
-                    2, 1, 4""",
-        (ids,),
+def columns(conn, table: str) -> list[str]:
+    schema, name = table.split(".")
+    return [r[0] for r in conn.execute(
+        """SELECT column_name FROM information_schema.columns
+           WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position""",
+        (schema, name),
     ).fetchall()]
 
-    return Changes(files, new_values, revisions)
+
+def rows(conn, table: str, cols: list[str]) -> dict[tuple, dict]:
+    """Rows keyed by (country_code, year), each a dict of the given columns."""
+    sel = ", ".join(f'"{c}"' for c in cols)
+    out = {}
+    for r in conn.execute(f"SELECT {sel} FROM {table}").fetchall():
+        d = dict(zip(cols, r))
+        out[tuple(d[k] for k in KEY)] = d
+    return out
 
 
-def mark_notified(conn, changes: Changes) -> None:
-    conn.execute(
-        "UPDATE raw.files SET notified_at = now() WHERE file_id = ANY(%s)",
-        ([f[0] for f in changes.files],),
-    )
-    conn.commit()
+def snapshot_exists(conn) -> bool:
+    return conn.execute("SELECT to_regclass(%s)", (SNAPSHOT,)).fetchone()[0] is not None
+
+
+def save_snapshot(conn) -> None:
+    with conn.transaction():
+        conn.execute("CREATE SCHEMA IF NOT EXISTS notify")
+        conn.execute(f"DROP TABLE IF EXISTS {SNAPSHOT}")
+        conn.execute(f"CREATE TABLE {SNAPSHOT} AS SELECT * FROM {MART}")
+
+
+def find_diff(conn) -> Diff:
+    mart_cols = columns(conn, MART)
+    snap_cols = set(columns(conn, SNAPSHOT))
+    indicators = [c for c in mart_cols if c not in NOT_INDICATORS]
+
+    now = rows(conn, MART, mart_cols)
+    before = rows(conn, SNAPSHOT, [c for c in mart_cols if c in snap_cols])
+
+    diff = Diff(columns=indicators)
+    for key, row in now.items():
+        old_row = before.get(key, {})
+        for c in indicators:
+            new, old = row[c], old_row.get(c)  # a column or row the snapshot lacks counts as empty
+            if new is not None and old is None:
+                diff.new[c] += 1
+            elif new is not None and new != old:
+                diff.revisions.append(Revision(row["country_name"], c, key[1], old, new))
+            elif new is None and old is not None:
+                diff.removed_cells += 1
+    for key, old_row in before.items():
+        if key not in now and any(old_row.get(c) is not None for c in indicators):
+            diff.removed_rows[key[1]] += 1
+
+    # Biggest relative change first; a revision from 0 counts as biggest.
+    diff.revisions.sort(key=lambda r: (
+        -(abs(r.new - r.old) / abs(r.old)) if r.old else float("-inf"),
+        diff.columns.index(r.column), r.country, r.year,
+    ))
+    return diff
+
+
+# --------------------------------------------------------------------------- message
 
 
 def esc(s: str) -> str:
     """Escape the three characters Slack treats as markup in message text."""
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def label(column: str) -> str:
+    return esc(LABELS.get(column, column))
 
 
 def fmt(x: float | None) -> str:
@@ -123,32 +168,36 @@ def pct(old: float | None, new: float | None) -> str:
     return f" ({(new - old) / abs(old):+.1%})"
 
 
-def more(n: int) -> list[str]:
-    return [f"…and {n} more"] if n > 0 else []
+def plural(n: int, word: str) -> str:
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
 
 
-def message(changes: Changes) -> str:
-    lines = ["*Target Market Finder: the weekly refresh brought new data*"]
-    lines.append(
-        f"{changes.new_count:,} new value(s), {len(changes.revisions):,} revised, "
-        f"from {len(changes.files)} new download(s): "
-        + ", ".join(f"{src} `{esc(os.path.basename(path))}`" for _, src, path in changes.files)
-    )
+def message(diff: Diff) -> str:
+    revised = Counter(r.column for r in diff.revisions)
+    lines = [
+        "*Target Market Finder: the weekly refresh changed the data*",
+        f"{plural(sum(diff.new.values()), 'new value')}, {plural(len(diff.revisions), 'revised value')}",
+        "",
+    ]
+    for c in diff.columns:
+        parts = ([f"{diff.new[c]:,} new"] if diff.new[c] else []) + ([f"{revised[c]:,} revised"] if revised[c] else [])
+        if parts:
+            lines.append(f"• *{label(c)}*: {', '.join(parts)}")
 
-    if changes.new_values:
-        lines += ["", "*New values*"]
-        lines += [f"• {esc(ind)}, {year}: {n} countr{'y' if n == 1 else 'ies'}"
-                  for ind, year, n in changes.new_values[:MAX_LINES]]
-        lines += more(len(changes.new_values) - MAX_LINES)
-
-    if changes.revisions:
-        lines += ["", "*Revised values* (biggest change first)"]
+    if diff.revisions:
+        lines += ["", "*Biggest revisions*"]
         lines += [
-            f"• {esc(r.country)} · {esc(r.indicator)} · {r.year}: {fmt(r.old)} → {fmt(r.new)}"
-            f"{' ' + esc(r.unit) if r.unit and r.unit != 'unknown' else ''}{pct(r.old, r.new)}"
-            for r in changes.revisions[:MAX_LINES]
+            f"• {esc(r.country)} · {label(r.column)} · {r.year}: {fmt(r.old)} → {fmt(r.new)}{pct(r.old, r.new)}"
+            for r in diff.revisions[:MAX_LINES]
         ]
-        lines += more(len(changes.revisions) - MAX_LINES)
+        if len(diff.revisions) > MAX_LINES:
+            lines.append(f"…and {len(diff.revisions) - MAX_LINES:,} more")
+
+    removed = [f"{year} ({plural(n, 'row')})" for year, n in sorted(diff.removed_rows.items())]
+    if diff.removed_cells:
+        removed.append(plural(diff.removed_cells, "other value"))
+    if removed:
+        lines += ["", f"No longer shown: {', '.join(removed)}"]
 
     links = [f"<{DASHBOARD_URL}|View the dashboard>"]
     server, repo, run = (os.environ.get(v) for v in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
@@ -166,9 +215,12 @@ def post(webhook: str, text: str) -> None:
         raise RuntimeError(f"Slack answered {r.status_code}: {r.text[:200]}")
 
 
+# --------------------------------------------------------------------------- main
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dry-run", action="store_true", help="print the message; post and mark nothing")
+    ap.add_argument("--dry-run", action="store_true", help="print the message; post nothing, keep the snapshot")
     args = ap.parse_args(argv)
 
     try:  # DATABASE_URL and SLACK_WEBHOOK_URL from .env; real environment variables win
@@ -190,26 +242,33 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("SLACK_WEBHOOK_URL is not set: printing the message instead of posting it")
 
     with connect() as conn:
-        init_db(conn)  # idempotent; adds raw.files.notified_at to databases that predate it
-        changes = find_changes(conn)
+        init_db(conn)  # idempotent; drops raw.files.notified_at, which earlier versions of this script used
+
+        if not snapshot_exists(conn):
+            conn.rollback()
+            if dry_run:
+                log.info("no snapshot of %s yet: the first real run will take one and post nothing", MART)
+            else:
+                save_snapshot(conn)
+                log.info("first run: took a snapshot of %s, nothing to compare with", MART)
+            return 0
+
+        diff = find_diff(conn)
         conn.rollback()
 
-        if not changes.files:
-            log.info("no new downloads since the last notification: nothing to post")
-            return 0
-        if not changes:
-            log.info("%d new download(s), but nothing changed in core: nothing to post", len(changes.files))
+        if not diff:
+            log.info("no new or revised values in %s: nothing to post", MART)
             if not dry_run:
-                mark_notified(conn, changes)
+                save_snapshot(conn)  # takes in removals, so they aren't counted again
             return 0
 
-        text = message(changes)
+        text = message(diff)
         if dry_run:
             print(text)
             return 0
         post(webhook, text)
-        mark_notified(conn, changes)
-        log.info("posted to Slack: %d new value(s), %d revision(s)", changes.new_count, len(changes.revisions))
+        save_snapshot(conn)
+        log.info("posted to Slack: %d new value(s), %d revision(s)", sum(diff.new.values()), len(diff.revisions))
     return 0
 
 

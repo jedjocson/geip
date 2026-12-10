@@ -116,14 +116,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS eurostat_observations_dims_key ON raw.eurostat
     coalesce(size_emp, ''), coalesce(lcstruct, ''), coalesce(nace_r2, ''), geo, time_period
 );
 
--- When notify_slack.py reported a loaded download (NULL = not reported yet). When the column is first
--- added, the downloads already loaded count as reported, so the first notification isn't the whole
--- history. No-op afterwards.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
-                   WHERE table_schema = 'raw' AND table_name = 'files' AND column_name = 'notified_at') THEN
-        ALTER TABLE raw.files ADD COLUMN notified_at timestamptz;
-        UPDATE raw.files SET notified_at = now() WHERE status = 'loaded';
-    END IF;
-END $$;
+-- Earlier versions of notify_slack.py tracked reported downloads here; it now compares the wide mart
+-- with a snapshot (notify schema). No-op afterwards.
+ALTER TABLE raw.files DROP COLUMN IF EXISTS notified_at;
