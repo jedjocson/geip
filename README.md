@@ -161,6 +161,7 @@ captions. It reads `marts.*` in Supabase as `dashboard_reader`, a login that can
 succeeded. One run at a time. Run it by hand from the **Actions** tab (*Run workflow*) or with
 `gh workflow run refresh.yml`; the `start_year` input (e.g. `2005`, dbt builds a wider window) and the `force`
 checkbox (reload raw downloads) backfill. It reads the WTO key and the Supabase login from repository secrets.
+If the run added or revised values, `notify_slack.py` posts a summary to Slack (optional; [SETUP.md, part 3](SETUP.md#slack-notifications-optional)).
 Setup: [SETUP.md, parts 2–4](SETUP.md#2-configure).
 
 The data lives in Supabase (`SUPABASE_DB_*` in `.env`); every job connects through its session pooler with

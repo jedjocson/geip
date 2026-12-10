@@ -8,7 +8,7 @@
 # (unchanged downloads are skipped), so re-running a failed run is safe.
 #
 # Secrets (Settings -> Secrets and variables -> Actions): WTO_API_KEY, SUPABASE_DB_HOST,
-# SUPABASE_DB_USER, SUPABASE_DB_PASSWORD. See SETUP.md, part 3.
+# SUPABASE_DB_USER, SUPABASE_DB_PASSWORD, and optionally SLACK_WEBHOOK_URL. See SETUP.md, part 3.
 #
 # GitHub only runs scheduled workflows, and only offers "Run workflow", from the default branch.
 
@@ -118,3 +118,12 @@ jobs:
             args=(--vars "{start_year: $START_YEAR}")
           fi
           dbt build --project-dir dbt --profiles-dir dbt "${args[@]}"
+
+      # Posts to Slack only if this run (or an earlier one that failed before this step) loaded a
+      # download that added or revised values in core. Without the SLACK_WEBHOOK_URL secret it just
+      # logs the message. A Slack outage fails this step only; the data is already refreshed.
+      - name: Notify Slack
+        env:
+          DATABASE_URL: postgresql://${{ secrets.SUPABASE_DB_USER }}:${{ secrets.SUPABASE_DB_PASSWORD }}@${{ secrets.SUPABASE_DB_HOST }}:5432/postgres?sslmode=require
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: python notify_slack.py

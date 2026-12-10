@@ -1,6 +1,6 @@
 # Building Target Market Finder in a Week with Claude Code
 
-**Short answer:** I built Target Market Finder, a small data pipeline and dashboard, to answer one question for our startup: *which countries should we target for client acquisition?* Every Monday a GitHub Actions workflow downloads WTO data on each country's imports of telecommunications, computer and information services, plus four Eurostat datasets: how many people sell online, the ICT sector's share of each economy's gross value added, how many enterprises use AI, and what an hour of work costs in information and communication. It keeps an exact copy of every download in a Supabase Postgres database, turns it into clean tables with dbt, and a Streamlit dashboard shows them online. A Eurobarometer survey of English speakers per EU country rides along as a dbt seed. The first version took about a week (November 26 to December 4, 2026) and ran on a laptop with Docker. Moving it online took a few more days. It costs nothing: every service is on a free plan.
+**Short answer:** I built Target Market Finder, a small data pipeline and dashboard, to answer one question for our startup: *which countries should we target for client acquisition?* Every Monday a GitHub Actions workflow downloads WTO data on each country's imports of telecommunications, computer and information services, plus four Eurostat datasets: how many people sell online, the ICT sector's share of each economy's gross value added, how many enterprises use AI, and what an hour of work costs in information and communication. It keeps an exact copy of every download in a Supabase Postgres database, turns it into clean tables with dbt, and a Streamlit dashboard shows them online. Two small reference tables ride along as dbt seeds: a Eurobarometer survey of English speakers per EU country, and each country's time zone, which tells us how many working hours it shares with our team in Manila. The first version ran on a laptop with Docker. Moving it online took a few more days. It costs nothing: every service is on a free plan.
 
 ## Who is this project for?
 
@@ -31,6 +31,7 @@ flowchart LR
     WTO --> FW
     ES --> FE
     EB(["Eurobarometer 540 CSV<br/>English speakers, in the repo"]) -->|dbt seed| D
+    TZ(["Country time zones CSV<br/>capital's IANA zone, in the repo"]) -->|dbt seed| D
     D --> DB[("Supabase Postgres<br/>raw, core, marts")]
     DB -->|read-only login| S["Streamlit dashboard<br/>on Community Cloud"]
 ```
@@ -38,7 +39,7 @@ flowchart LR
 1. **Fetch.** One API call per dataset, for Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland and the UK. Retries transient errors, fails fast on bad keys, never logs the API key, and swaps the new file in only after it's checked. Eurostat has four datasets, one file each: `tin00098` (people selling goods or services online), `isoc_bde15ag` (the ICT sector's share of gross value added, as a total and split into manufacturing and services), `isoc_eb_ain2` (enterprises with 10 or more employees that use AI; Eurostat has no figures for Switzerland or the UK) and `lc_lci_lev` (hourly labour costs in information and communication, in euros). One failing doesn't stop the other.
 2. **Load.** Ingest copies every row into `raw.*` exactly as received, in one transaction, and checks the row count before committing. Each download is identified by a hash of its sorted rows, so an unchanged download is skipped. Running the job twice is harmless. WTO and Eurostat load in parallel.
 3. **Transform and test.** All logic lives in dbt, which runs only once both sources have loaded. `staging` maps country codes to ISO3 and units to US$, and numbers each value's versions in load order. `core` holds countries, indicators, current observations and `observation_history` (every revision the WTO made). `marts` holds four tables shaped for the dashboard, one of them the working-hours overlap between Manila and each country. `dbt build` runs the quality checks (keys, ISO3 mapping, units, value ranges, row-count reconciliation), so bad data fails the workflow run instead of reaching the dashboard.
-4. **Show.** The Streamlit app reads only `marts`, through a database login that can do nothing but `SELECT` from it, so the public app never holds the main password. It shows a shortlist ranked by a score sales can tune (a 0-5 weight per indicator, kept in the URL), market size against momentum, ranked bars and trends, with country and period filters.
+4. **Show.** The Streamlit app reads only `marts`, through a database login that can do nothing but `SELECT` from it, so the public app never holds the main password. It shows a shortlist ranked by a score sales can tune (a 0-5 weight per indicator, kept in the URL), market size against momentum, ranked bars and trends, and each country's workday on the Manila clock, with country and period filters.
 
 Backfills are inputs when you start the workflow by hand: `start_year: 2005` widens the window in dbt, `force` reloads a download.
 
@@ -69,13 +70,13 @@ Airflow is the standard tool, and it taught me how a pipeline is put together: t
 
 - **Start from the question.** It picks the sources, the indicators and the table shapes.
 - **Keep raw data exactly as it arrived.** Every later decision can be rebuilt. An overwritten value can't.
-- **Match the machinery to how often the data changes.** Weekly API: fetch, load, revision tracking. Survey every few years: a CSV in the repo. Four scripts a week: a workflow file, not a scheduler cluster.
+- **Match the machinery to how often the data changes.** Weekly API: fetch, load, revision tracking. Survey every few years: a CSV in the repo. Time zones: a seed, plus the time zone database Postgres already ships. Four scripts a week: a workflow file, not a scheduler cluster.
 - **Lean on the SQL you already know.** Python downloads and loads; SQL decides what's current, selected and changed.
 - **Make bad data fail the run,** and **run it where it will actually run.**
 
 ## FAQ
 
-**Does it tell us which country to pick?** No, it gives a shortlist. ICT services imports show demand from abroad, not competition or regulation. A large ICT sector can mean tech-savvy buyers, but also strong local suppliers, and Ireland's share is inflated by multinationals booking profits there.
+**Does it tell us which country to pick?** No, it gives a shortlist. The score only reflects the weights sales chooses, and it ranks countries against each other, not against an absolute bar. ICT services imports show demand from abroad, not competition or regulation. A large ICT sector can mean tech-savvy buyers, but also strong local suppliers, and Ireland's share is inflated by multinationals booking profits there.
 
 **Is it safe to run twice?** Yes. Downloads are deduplicated by hash, load atomically, and dbt rebuilds from raw every time.
 
