@@ -34,6 +34,11 @@ LABOUR_WAGES = "ESTAT.LC_LCI_LEV.D11"  # ... of which wages and salaries ...
 LABOUR_NONWAGE = "ESTAT.LC_LCI_LEV.D12_D4_MD5"  # ... and non-wage costs, EUR ...
 LABOUR_NONWAGE_SHARE = "ESTAT.LC_LCI_LEV.D2-D4_MD5_RAT"  # ... and their share, % (tooltips only)
 
+# Working-hours overlap: must match the dbt vars home_timezone and workday_start/end_hour.
+HOME_CITY = "Manila"
+HOME_UTC_OFFSET = 8  # Asia/Manila, no daylight saving
+WORKDAY = (9, 17)
+
 HIGHLIGHT = "#257de0"  # categorical slot 1; every single-series mark uses it
 # The theme is pinned to light in .streamlit/config.toml, so these are light-surface steps.
 MUTED = "#c2c2c2"  # context lines
@@ -66,7 +71,7 @@ def database_url() -> str:
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading data…")
-def load() -> tuple[pd.DataFrame, pd.DataFrame]:
+def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     with psycopg.connect(database_url(), connect_timeout=15) as conn:
         def frame(sql: str) -> pd.DataFrame:
             cur = conn.execute(sql)
@@ -81,9 +86,21 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame]:
             select country_code, indicator_code, year, value, yoy_pct_change, years_behind
             from marts.mart_indicator_latest
         """)
+        try:
+            with conn.transaction():
+                overlap = frame("""
+                    select country_code, timezone, utc_offset_winter_h, utc_offset_summer_h,
+                           ph_overlap_winter_h, ph_overlap_summer_h
+                    from marts.mart_country_timezone_overlap
+                """)
+        except psycopg.errors.UndefinedTable:  # built after the other marts; empty until the next run
+            overlap = pd.DataFrame(columns=["country_code", "timezone", "utc_offset_winter_h", "utc_offset_summer_h",
+                                            "ph_overlap_winter_h", "ph_overlap_summer_h"])
     long["value"] = long["value"].astype(float)
     latest["value"] = latest["value"].astype(float)
-    return long, latest
+    for c in ("utc_offset_winter_h", "utc_offset_summer_h", "ph_overlap_winter_h", "ph_overlap_summer_h"):
+        overlap[c] = overlap[c].astype(float)
+    return long, latest, overlap
 
 
 def cagr(series: pd.DataFrame) -> float | None:
@@ -136,7 +153,7 @@ def ranked_bars(df: pd.DataFrame, x: str, x_title: str, x_format: str, tooltip_e
 
 # --- page --------------------------------------------------------------------------------------
 
-long, latest = load()
+long, latest, overlap = load()
 imports_all = long[long["indicator_code"] == IMPORTS]
 names = imports_all.drop_duplicates("country_code").set_index("country_code")["country_name"].sort_values()
 unit_of = long.drop_duplicates("indicator_code").set_index("indicator_code")[["unit", "frequency"]]
@@ -144,6 +161,8 @@ unit_of = long.drop_duplicates("indicator_code").set_index("indicator_code")[["u
 has_gva = ICT_GVA in unit_of.index
 has_ai = AI in unit_of.index
 has_labour = LABOUR in unit_of.index
+has_overlap = not overlap.empty
+overlap_of = overlap.set_index("country_code")
 
 st.title("Which countries should we target for client acquisition?")
 st.markdown(
@@ -216,6 +235,8 @@ for code in picked:
         "labour_nonwage_eur": part(LABOUR_NONWAGE, lab_year),
         "labour_nonwage_pct": part(LABOUR_NONWAGE_SHARE, lab_year),
         "english_pct": eng["value"].iloc[0] if len(eng) else None,
+        "overlap_winter_h": overlap_of["ph_overlap_winter_h"].get(code),
+        "overlap_summer_h": overlap_of["ph_overlap_summer_h"].get(code),
         "years_behind": int(y1 - last_imp["year"].iloc[0]) if len(last_imp) else None,
     })
 short = pd.DataFrame(rows).sort_values("imports_bn", ascending=False, na_position="last")
@@ -240,13 +261,15 @@ st.caption(
 )
 missing = [name for name, has in (("ICT share of GVA (Eurostat isoc_bde15ag)", has_gva),
                                   ("AI adoption (Eurostat isoc_eb_ain2)", has_ai),
-                                  ("ICT labour costs (Eurostat lc_lci_lev)", has_labour)) if not has]
+                                  ("ICT labour costs (Eurostat lc_lci_lev)", has_labour),
+                                  (f"Working-hours overlap with {HOME_CITY}", has_overlap)) if not has]
 if missing:
     st.caption(f"{' and '.join(missing)} {'isn' if len(missing) == 1 else 'aren'}'t loaded yet; "
                f"{'it appears' if len(missing) == 1 else 'they appear'} after the next pipeline run.")
 shown = ["country_name", "imports_bn", "imports_year", "growth_pa", "last_yoy", "selling_pct", "selling_year",
          *(["gva_pct", "gva_year"] if has_gva else []), *(["ai_pct", "ai_year"] if has_ai else []),
-         *(["labour_eur", "labour_year"] if has_labour else []), "english_pct", "years_behind"]
+         *(["labour_eur", "labour_year"] if has_labour else []), "english_pct",
+         *(["overlap_winter_h", "overlap_summer_h"] if has_overlap else []), "years_behind"]
 st.dataframe(
     short[shown],
     hide_index=True,
@@ -277,6 +300,13 @@ st.dataframe(
         "labour_year": st.column_config.NumberColumn("Year    ", format="%d"),
         "english_pct": st.column_config.ProgressColumn("Speak English (%)", format="%.0f%%", min_value=0, max_value=100,
                                                        help="Special Eurobarometer 540 (2023); EU countries only"),
+        "overlap_winter_h": st.column_config.NumberColumn(f"{HOME_CITY} overlap, winter (h)", format="%g",
+                                                          help=f"Hours when both a {WORKDAY[0]}–{WORKDAY[1] - 12} {HOME_CITY} workday and a {WORKDAY[0]}–{WORKDAY[1] - 12} "
+                                                           "local workday are running. Winter = European standard time. "
+                                                           "0 h means the days only touch, not that they are far apart."),
+        "overlap_summer_h": st.column_config.NumberColumn("summer (h)", format="%g",
+                                                          help="The same in summer (European daylight-saving time); "
+                                                               "the Philippines doesn't change its clocks."),
         "years_behind": st.column_config.NumberColumn("Years behind", format="%d",
                                                       help="Freshness: end of period minus the latest year with data"),
     },
@@ -297,7 +327,9 @@ if len(sc):
                  alt.Tooltip("selling_pct:Q", title="Sell online (%)", format=".0f"),
                  *([alt.Tooltip("gva_pct:Q", title="ICT share of GVA (%)", format=".1f")] if has_gva else []),
                  *([alt.Tooltip("ai_pct:Q", title="Enterprises using AI (%)", format=".0f")] if has_ai else []),
-                 *([alt.Tooltip("labour_eur:Q", title="ICT labour cost (€/h)", format=".1f")] if has_labour else [])],
+                 *([alt.Tooltip("labour_eur:Q", title="ICT labour cost (€/h)", format=".1f")] if has_labour else []),
+                 *([alt.Tooltip("overlap_winter_h:Q", title=f"{HOME_CITY} overlap, winter (h)", format="g")]
+                   if has_overlap else [])],
     )
     labels = alt.Chart(sc).mark_text(align="left", dx=9, color=INK).encode(x="imports_bn:Q", y="growth_pa:Q", text="country_name:N")
     rule_color = RULE
@@ -395,6 +427,39 @@ if has_labour:
         if len(lab):
             st.altair_chart(trend_chart(lab, focus, "EUR per hour", ",.0f"), width="stretch")
 
+if has_overlap:
+    st.subheader(f"Working-hours overlap with {HOME_CITY}")
+    season = st.segmented_control("Season", ["Winter", "Summer"], default="Winter", label_visibility="collapsed") or "Winter"
+    key = season.lower()
+    st.caption(f"Each country's {WORKDAY[0]}:00–{WORKDAY[1]}:00 local workday on the {HOME_CITY} clock "
+               f"(UTC+{HOME_UTC_OFFSET}); the shaded band is a {WORKDAY[0]}:00–{WORKDAY[1]}:00 day in {HOME_CITY}. "
+               f"{season} is European {'standard' if key == 'winter' else 'daylight-saving'} time. Europe's day "
+               f"starts in {HOME_CITY}'s afternoon, so a standard {HOME_CITY} day shares only its last few hours.")
+    ov = overlap_of.reindex(picked).dropna(subset=[f"utc_offset_{key}_h"]).reset_index()
+    ov["country_name"] = ov["country_code"].map(names)
+    # Local start on the home clock, kept within 06:00 today to 06:00 tomorrow (axis 6-30).
+    ov["start"] = (WORKDAY[0] + HOME_UTC_OFFSET - ov[f"utc_offset_{key}_h"] - 6) % 24 + 6
+    ov["end"] = (ov["start"] + WORKDAY[1] - WORKDAY[0]).clip(upper=30)
+    ov["overlap"] = ov[f"ph_overlap_{key}_h"]
+    ov["label"] = ov["overlap"].map(lambda h: f"{h:g} h overlap")
+    ov = ov.sort_values(["overlap", "country_name"], ascending=[False, True])
+    order = list(ov["country_name"])
+    clock = "(datum.value % 24 < 10 ? '0' : '') + (datum.value % 24) + ':00'"
+    x = alt.X("start:Q", title=f"{HOME_CITY} time", scale=alt.Scale(domain=[6, 30], nice=False),
+              axis=alt.Axis(values=list(range(6, 31, 3)), labelExpr=clock, grid=True))
+    home = alt.Chart(pd.DataFrame({"start": [WORKDAY[0]], "end": [WORKDAY[1]]})).mark_rect(
+        color=HIGHLIGHT, opacity=0.12).encode(x=x, x2="end:Q")
+    midnight = alt.Chart(pd.DataFrame({"start": [24]})).mark_rule(color=RULE, strokeDash=[4, 3]).encode(x=x)
+    bars = alt.Chart(ov).mark_bar(color=HIGHLIGHT, cornerRadius=4, height={"band": 0.6}).encode(
+        x=x, x2="end:Q", y=alt.Y("country_name:N", sort=order, title=None),
+        tooltip=[alt.Tooltip("country_name:N", title="Country"), alt.Tooltip("timezone:N", title="Time zone"),
+                 alt.Tooltip(f"utc_offset_{key}_h:Q", title="UTC offset (h)", format="+g"),
+                 alt.Tooltip("overlap:Q", title=f"Overlap with {HOME_CITY} (h)", format="g")],
+    )
+    text = alt.Chart(ov).mark_text(align="left", dx=6, color=INK).encode(
+        x="end:Q", y=alt.Y("country_name:N", sort=order), text="label:N")
+    st.altair_chart((home + midnight + bars + text).properties(height=34 * len(ov) + 40), width="stretch")
+
 st.subheader("Momentum")
 indexed = st.toggle(f"Index to {y0} = 100 (compare growth rather than size)", value=True)
 imp = in_period[in_period["indicator_code"] == IMPORTS][["country_name", "year", "value"]].copy()
@@ -438,6 +503,9 @@ with st.expander("About the data"):
   exchange rate too.
 - **Speak English**: Special Eurobarometer 540 (2023), % of respondents who speak English as mother tongue or
   another language. EU countries only, so Norway, Switzerland and the UK have no value.
+- **Working-hours overlap**: hours when a 9:00–17:00 workday in {HOME_CITY} (UTC+{HOME_UTC_OFFSET}, no daylight
+  saving) and a 9:00–17:00 workday in the country's capital run at the same time, on 15 January (winter) and
+  15 July (summer). No lunch break; time zones from the IANA database via Postgres.
 - **What the data doesn't say**: imports measure cross-border purchases only, not a country's whole ICT market,
   and nothing about competition, regulation or how easy a market is to sell into.
 - Last refreshed: {loaded:%Y-%m-%d %H:%M} UTC. Refreshed weekly by the pipeline (GitHub Actions → dbt).
