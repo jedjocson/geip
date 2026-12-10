@@ -19,7 +19,7 @@ load_dotenv(ROOT / ".env", override=False)
 sys.path.insert(0, str(ROOT))
 
 DB_URL = os.environ.get("TEST_DATABASE_URL")
-SCHEMAS = "marts, core, staging, dbt, raw"
+SCHEMAS = "notify, marts, core, staging, dbt, raw"
 
 
 @pytest.fixture

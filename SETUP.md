@@ -83,17 +83,21 @@ one of these values later, update the secret too.
 
 ### Slack notifications (optional)
 
-After each refresh, `notify_slack.py` posts to a Slack channel **only if the run brought new or revised values**
-(a week where WTO and Eurostat published nothing new stays quiet). To turn it on:
+After each refresh, `notify_slack.py` posts to a Slack channel **only if the dashboard's wide mart
+(`marts.mart_country_year_wide`) has new or revised values** since the last notification. A week where WTO
+and Eurostat published nothing new stays quiet, and so does a backfill run (`start_year` set). The message
+counts new and revised values per indicator and lists the biggest revisions. To turn it on:
 
 1. In Slack, create an app at https://api.slack.com/apps (*From scratch*), open **Incoming Webhooks**, switch
    it on, click **Add New Webhook to Workspace** and pick the channel.
 2. Copy the webhook URL (`https://hooks.slack.com/services/...`) and save it as a secret:
    `gh secret set SLACK_WEBHOOK_URL` (paste the URL when asked).
 
-Without the secret the step only writes the message to the run log. The first run after this is set up
-treats everything already loaded as reported, so it only announces data that arrives from then on. To preview
-the message locally: `python notify_slack.py --dry-run`.
+Without the secret the step only writes the message to the run log. The notifier
+compares the mart with a copy it keeps in `notify.mart_country_year_wide_snapshot`; the first run only takes
+that copy. To preview the message locally: `python notify_slack.py --dry-run`. To force a test message,
+delete some rows from the snapshot (e.g. `DELETE FROM notify.mart_country_year_wide_snapshot WHERE year = 2023`)
+and run the workflow: they come back as new values.
 
 ## 4. Load the data for the first time
 
