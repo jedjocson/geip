@@ -20,6 +20,9 @@ import psycopg
 import streamlit as st
 
 IMPORTS = "WTO.BAT_BV_M.SI"
+# The same imports from one partner: us and the two competitors buyers compare us with. Name, color slot.
+PARTNERS = {"PHL": ("Philippines", 0), "IND": ("India", 1), "VNM": ("Viet Nam", 2)}
+FROM = {iso: f"{IMPORTS}.{iso}" for iso in PARTNERS}
 SELLING = "ESTAT.I_IUSELL.IND_TOTAL.PC_IND"
 ENGLISH = "EB.ENGLISH.TOTAL.PC_RESP"
 ICT_GVA = "ESTAT.ISOC_BDE15AG.ICT"  # ICT sector share of gross value added: total ...
@@ -42,7 +45,8 @@ WORKDAY = (9, 17)
 HIGHLIGHT = "#257de0"  # categorical slot 1; every single-series mark uses it
 # Categorical palette in fixed slot order (dataviz skill, light mode; passes the adjacent-pair checks for
 # stacked bars). Each scoring indicator owns one slot, so its color never changes when others are hidden.
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647",
+          "#0b7285"]  # slot 9 (dark teal) added for "Buys from PH"; next to red in the stacked bar
 # The theme is pinned to light in .streamlit/config.toml, so these are light-surface steps.
 MUTED = "#c2c2c2"  # context lines
 INK = "#191919"  # direct labels
@@ -168,6 +172,7 @@ SCORED = [
     ("labour", "ICT labour cost", "labour_eur", 1, ".1f"),
     ("english", "English speakers", "english_pct", 1, ".0f"),
     ("overlap", f"{HOME_CITY} overlap", "overlap_winter_h", 1, "g"),
+    ("phl", "Buys from PH", "phl_share_pct", 1, ".2f"),
 ]
 COLOR_OF = {label: SERIES[i] for i, (_, label, *_rest) in enumerate(SCORED)}
 DIRECTED = {"gva": True, "labour": True}  # default: higher is better
@@ -229,6 +234,7 @@ has_gva = ICT_GVA in unit_of.index
 has_ai = AI in unit_of.index
 has_labour = LABOUR in unit_of.index
 has_overlap = not overlap.empty
+has_partners = FROM["PHL"] in unit_of.index
 overlap_of = overlap.set_index("country_code")
 
 st.title("Which countries should we target for client acquisition?")
@@ -253,7 +259,7 @@ if not picked:
 if y0 == y1:
     st.info("Pick a period of at least two years to see growth.")
 
-available = {"gva": has_gva, "ai": has_ai, "labour": has_labour, "overlap": has_overlap}
+available = {"gva": has_gva, "ai": has_ai, "labour": has_labour, "overlap": has_overlap, "phl": has_partners}
 indicators = [i for i in SCORED if available.get(i[0], True)]
 for key, _, _, default, _ in SCORED:  # first visit: start from the URL, else the defaults
     st.session_state.setdefault(f"w_{key}", query_int(f"w_{key}", default))
@@ -308,6 +314,11 @@ for code in picked:
                       & (in_period["year"] == year)]["value"]
         return v.iloc[0] if len(v) else None
 
+    imp_year = int(last_imp["year"].iloc[0]) if len(last_imp) else None
+    imp_total = last_imp["value"].iloc[0] if len(last_imp) else None
+    from_ = {iso: part(FROM[iso], imp_year) for iso in PARTNERS}
+    share = {iso: v / imp_total * 100 if v is not None and imp_total else None for iso, v in from_.items()}
+
     rows.append({
         "country_name": names[code],
         "imports_bn": last_imp["value"].iloc[0] / 1e9 if len(last_imp) else None,
@@ -334,6 +345,8 @@ for code in picked:
         "overlap_winter_h": overlap_of["ph_overlap_winter_h"].get(code),
         "overlap_summer_h": overlap_of["ph_overlap_summer_h"].get(code),
         "years_behind": int(y1 - last_imp["year"].iloc[0]) if len(last_imp) else None,
+        "phl_m": from_["PHL"] / 1e6 if from_["PHL"] is not None else None,
+        **{f"{iso.lower()}_share_pct": share[iso] for iso in PARTNERS},
     })
 short = pd.DataFrame(rows)
 for c in ("growth_pa", "last_yoy"):  # fractions -> percent for display
@@ -362,6 +375,7 @@ st.caption(
     "in ICT services imports between the first and last year in the period. Click a column header to sort."
 )
 missing = [name for name, has in (("ICT share of GVA (Eurostat isoc_bde15ag)", has_gva),
+                                  ("ICT imports from the Philippines, India and Viet Nam (WTO BaTiS)", has_partners),
                                   ("AI adoption (Eurostat isoc_eb_ain2)", has_ai),
                                   ("ICT labour costs (Eurostat lc_lci_lev)", has_labour),
                                   (f"Working-hours overlap with {HOME_CITY}", has_overlap)) if not has]
@@ -371,7 +385,8 @@ if missing:
 shown = ["country_name", "score", "coverage", "imports_bn", "imports_year", "growth_pa", "last_yoy", "selling_pct", "selling_year",
          *(["gva_pct", "gva_year"] if has_gva else []), *(["ai_pct", "ai_year"] if has_ai else []),
          *(["labour_eur", "labour_year"] if has_labour else []), "english_pct",
-         *(["overlap_winter_h", "overlap_summer_h"] if has_overlap else []), "years_behind"]
+         *(["overlap_winter_h", "overlap_summer_h"] if has_overlap else []),
+         *(["phl_m", "phl_share_pct", "ind_share_pct"] if has_partners else []), "years_behind"]
 st.dataframe(
     short[shown],
     hide_index=True,
@@ -415,6 +430,14 @@ st.dataframe(
         "overlap_summer_h": st.column_config.NumberColumn("summer (h)", format="%g",
                                                           help="The same in summer (European daylight-saving time); "
                                                                "the Philippines doesn't change its clocks."),
+        "phl_m": st.column_config.NumberColumn("From PH (US$ m)", format="%,.0f",
+                                               help="ICT services imported from the Philippines in the same year as "
+                                                    "ICT imports (WTO BaTiS bilateral), current US$ millions"),
+        "phl_share_pct": st.column_config.NumberColumn("PH share (%)", format="%.2f%%",
+                                                       help="Imports from the Philippines as a % of all ICT services "
+                                                            "imports: how used this market already is to Filipino providers"),
+        "ind_share_pct": st.column_config.NumberColumn("India share (%)", format="%.1f%%",
+                                                       help="The same for India, the biggest offshore competitor"),
         "years_behind": st.column_config.NumberColumn("Years behind", format="%d",
                                                       help="Freshness: end of period minus the latest year with data"),
     },
@@ -594,6 +617,38 @@ if has_overlap:
         x="end:Q", y=alt.Y("country_name:N", sort=order), text="label:N")
     st.altair_chart((home + midnight + bars + text).properties(height=34 * len(ov) + 40), width="stretch")
 
+if has_partners:
+    st.subheader("Who already buys from our region")
+    c9, c10 = st.columns(2)
+    with c9:
+        st.caption(f"ICT services imported from each partner as a % of all ICT services imports, at each country's "
+                   f"latest year up to {y1}. A buyer used to Filipino providers is easier to sell to; a big India share "
+                   f"means offshoring is normal there, and that India is who we compete with.")
+        sh = short.melt(id_vars=["country_name", "imports_year"],
+                        value_vars=[f"{iso.lower()}_share_pct" for iso in PARTNERS], var_name="partner", value_name="share")
+        sh["partner"] = sh["partner"].str[:3].str.upper().map(lambda iso: PARTNERS[iso][0])
+        sh = sh.dropna(subset=["share"])
+        if len(sh):
+            names_ = [n for n, _ in PARTNERS.values()]
+            order = list(short.sort_values("phl_share_pct", ascending=False)["country_name"])
+            st.altair_chart(alt.Chart(sh).mark_bar(cornerRadiusEnd=3, height={"band": 0.8}).encode(
+                y=alt.Y("country_name:N", sort=order, title=None),
+                yOffset=alt.YOffset("partner:N", sort=names_),
+                x=alt.X("share:Q", title="% of ICT services imports", axis=alt.Axis(format=".0f")),
+                color=alt.Color("partner:N", sort=names_, title=None, legend=alt.Legend(orient="top"),
+                                scale=alt.Scale(domain=names_, range=[SERIES[i] for _, i in PARTNERS.values()])),
+                tooltip=[alt.Tooltip("country_name:N", title="Country"), alt.Tooltip("partner:N", title="From"),
+                         alt.Tooltip("share:Q", title="% of ICT imports", format=".2f"),
+                         alt.Tooltip("imports_year:O", title="Year")],
+            ).properties(height=60 * len(order) + 40), width="stretch")
+    with c10:
+        st.caption(f"ICT services imported from the Philippines, {unit_of.loc[FROM['PHL'], 'unit']} millions, annual. "
+                   "Rising lines are markets where Filipino providers are winning work.")
+        ph = in_period[in_period["indicator_code"] == FROM["PHL"]][["country_name", "year", "value"]].copy()
+        ph["y"] = ph["value"] / 1e6
+        if len(ph):
+            st.altair_chart(trend_chart(ph, focus, "From the Philippines (US$ m)", ",.0f"), width="stretch")
+
 st.subheader("Momentum")
 indexed = st.toggle(f"Index to {y0} = 100 (compare growth rather than size)", value=True)
 imp = in_period[in_period["indicator_code"] == IMPORTS][["country_name", "year", "value"]].copy()
@@ -618,6 +673,8 @@ with st.expander("About the data"):
     st.markdown(f"""
 - **ICT services imports**: WTO Balanced Trade in Services (BaTiS), indicator `BAT_BV_M`, category
   *telecommunications, computer and information services*, partner World. {unit_of.loc[IMPORTS, 'unit']}, annual.
+  The same flow from the Philippines, India and Viet Nam (bilateral BaTiS) gives each partner's share; BaTiS
+  balances what the importer and exporter report, so small flows are estimates.
 - **Selling online**: Eurostat `tin00098`, individuals who used the internet to sell goods or services,
   % of all individuals, annual.
 - **ICT share of GVA**: Eurostat `isoc_bde15ag`, percentage of the ICT sector in gross value added (the value
@@ -651,7 +708,7 @@ with st.expander("About the data"):
         names.rename("country_name"), left_on="country_code", right_index=True)
     fresh = fresh.pivot_table(index="country_name", columns="indicator_code", values="year", aggfunc="max")
     series = {IMPORTS: "ICT imports", SELLING: "Selling online", ICT_GVA: "ICT share of GVA", AI: "Use AI", LABOUR: "ICT labour cost",
-              ENGLISH: "Speak English"}
+              FROM["PHL"]: "From the Philippines", ENGLISH: "Speak English"}
     fresh = fresh.rename(columns=series)
     st.markdown("Latest year available per series:")
     st.dataframe(fresh[[c for c in series.values() if c in fresh]], width="stretch")
