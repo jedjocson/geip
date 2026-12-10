@@ -53,7 +53,8 @@ def test_download_sends_query_and_key():
     [(url, params)] = s.calls
     assert url == "https://api.wto.org/timeseries/v1/data"
     assert params == {"i": "BAT_BV_M", "r": "208,250,276,372,380,578,616,752,756,826",
-                      "p": "000", "pc": "SI", "ps": "all", "subscription-key": KEY}
+                      "p": "000,608,356,704", "pc": "SI", "ps": "all", "max": "10000",
+                      "subscription-key": KEY}
 
 
 def test_download_retries_5xx_then_succeeds():

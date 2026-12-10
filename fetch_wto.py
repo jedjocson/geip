@@ -1,17 +1,19 @@
 """Download WTO services imports (BaTiS indicator BAT_BV_M) into datasources/wto/.
 
 Telecommunications, computer and information services (pc=SI) imported from the
-world (p=000) by 10 EU countries
+world (p=000), the Philippines (608), India (356) and Viet Nam (704) by 10 EU countries
 (Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland, United Kingdom)
 in million US dollars, for all available years.
 
 Calls the WTO Timeseries API:
 
-    https://api.wto.org/timeseries/v1/data?i=BAT_BV_M&r=208,250,276,372,380,578,616,752,756,826&p=000&pc=SI&ps=all
+    https://api.wto.org/timeseries/v1/data?i=BAT_BV_M&r=208,250,276,372,380,578,616,752,756,826&p=000,608,356,704&pc=SI&ps=all&max=10000
 
 and saves the JSON response, unchanged, to datasources/wto/BAT_BV_M.json.
 The file is replaced only after the whole response has been downloaded and
-parsed as JSON, so a failed download leaves the previous file untouched.
+parsed as JSON, so a failed download leaves the previous file untouched. The API
+returns 500 rows unless asked for more, which would silently cut the 840 rows (10
+reporters x 4 partners x 21 years) short; max=10000 leaves room to grow.
 
 The API key is read from WTO_API_KEY (environment or .env) and sent as the
 subscription-key query parameter. Get one at https://apiportal.wto.org/profile
@@ -38,9 +40,10 @@ URL = "https://api.wto.org/timeseries/v1/data"
 PARAMS = {
     "i": "BAT_BV_M",
     "r": "208,250,276,372,380,578,616,752,756,826",
-    "p": "000",
+    "p": "000,608,356,704",  # World, Philippines, India, Viet Nam
     "pc": "SI",
     "ps": "all",
+    "max": "10000",  # the API's default page is 500 rows
 }
 FOLDER = "wto"
 FILENAME = "BAT_BV_M.json"

@@ -69,7 +69,8 @@ online dashboard can read it; everything else runs locally.
 
 ## Scope
 - Denmark, France, Germany, Ireland, Italy, Norway, Poland, Sweden, Switzerland and the UK.
-- Indicators: ICT services imports from the world (`WTO.BAT_BV_M.SI`, all years), individuals selling goods
+- Indicators: ICT services imports from the world (`WTO.BAT_BV_M.SI`, all years) and from the Philippines, India
+  and Viet Nam (`WTO.BAT_BV_M.SI.PHL`, `.IND`, `.VNM`: who already buys from us and from our competitors), individuals selling goods
   or services online (`ESTAT.I_IUSELL.IND_TOTAL.PC_IND`, 2014–2025), and the ICT sector's share of gross
   value added (`ESTAT.ISOC_BDE15AG.ICT`, with `.C_ICT` manufacturing and `.G-U_ICT` services, 2014 onwards), and
   enterprises using AI (`ESTAT.ISOC_EB_AIN2.E_AI_TANY`, with `.E_AI_P1ANY` AI for at least one purpose,
@@ -85,8 +86,9 @@ online dashboard can read it; everything else runs locally.
 Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
 
 `fetch_wto.py` calls the WTO Timeseries API for indicator `BAT_BV_M` (BaTiS balanced services imports),
-service category `SI` (telecommunications, computer and information services), partner World, for the
-countries above, all years. It needs `WTO_API_KEY` and saves the JSON response unchanged to
+service category `SI` (telecommunications, computer and information services), partners World, the
+Philippines, India and Viet Nam, for the countries above, all years (`max=10000`: the API otherwise stops at
+500 rows). It needs `WTO_API_KEY` and saves the JSON response unchanged to
 `datasources/wto/BAT_BV_M.json`; a failed download keeps the previous file.
 
 `ingest_wto.py` loads every row and field of that JSON into `raw.wto_observations`, with one `raw.files` row
@@ -122,7 +124,7 @@ Commands: [SETUP.md, part 6](SETUP.md#6-local-development-optional).
 
 - `staging.*`: loaded downloads, every version of every value, countries and indicators. WTO's numeric economy
   codes are mapped to ISO3 with the `wto_country_codes` seed (from the API's `/reporters` list), only partner
-  World is kept, values are converted from million US$ to US$, and the indicator is named `WTO.BAT_BV_M.SI`.
+  World and the partners in dbt var `wto_partners` (Philippines, India, Viet Nam) are kept, values are converted from million US$ to US$, and the indicator is named `WTO.BAT_BV_M.SI` (partner World) or `WTO.BAT_BV_M.SI.PHL` / `.IND` / `.VNM`.
   Eurostat geo codes are mapped to ISO3 with the `eurostat_country_codes` seed (`EL` = Greece, `UK` = United
   Kingdom; aggregates such as `EU27_2020` are not mapped), values are kept as published (percentages
   0–100, labour costs in euros per hour), and indicators are named as in the `eurostat_indicator_code` macro,

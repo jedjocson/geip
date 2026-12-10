@@ -1,5 +1,8 @@
 indicator_code,unit
 WTO.BAT_BV_M.SI,current US$
+WTO.BAT_BV_M.SI.PHL,current US$
+WTO.BAT_BV_M.SI.IND,current US$
+WTO.BAT_BV_M.SI.VNM,current US$
 ESTAT.I_IUSELL.IND_TOTAL.PC_IND,% of individuals
 ESTAT.ISOC_BDE15AG.ICT,% of gross value added
 ESTAT.ISOC_BDE15AG.C_ICT,% of gross value added

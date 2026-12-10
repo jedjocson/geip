@@ -13,7 +13,7 @@ models:
         description: Country name.
         data_tests: [not_null]
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate), ESTAT.ISOC_EB_AIN2.E_AI_TANY (Eurostat dataset + AI indicator), ESTAT.LC_LCI_LEV.D11 (Eurostat dataset + labour cost component) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category, partner World), WTO.BAT_BV_M.SI.PHL (the same from one partner, ISO3), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate), ESTAT.ISOC_EB_AIN2.E_AI_TANY (Eurostat dataset + AI indicator), ESTAT.LC_LCI_LEV.D11 (Eurostat dataset + labour cost component) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.
@@ -48,6 +48,12 @@ models:
         data_tests: [not_null]
       - name: ict_services_imports_usd
         description: Imports of telecommunications, computer and information services from the world, current US$ (WTO BaTiS balanced values).
+      - name: ict_imports_from_phl_usd
+        description: The same, imported from the Philippines only, current US$ (WTO BaTiS bilateral balanced values).
+      - name: ict_imports_from_ind_usd
+        description: The same, imported from India only, current US$.
+      - name: ict_imports_from_vnm_usd
+        description: The same, imported from Viet Nam only, current US$.
       - name: individuals_selling_online_pct
         description: Individuals who used the internet to sell goods or services, % of all individuals (Eurostat tin00098; 0-100, not a fraction).
       - name: ict_sector_gva_pct
@@ -68,7 +74,7 @@ models:
       - name: country_name
         description: Country name.
       - name: indicator_code
-        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate), ESTAT.ISOC_EB_AIN2.E_AI_TANY (Eurostat dataset + AI indicator), ESTAT.LC_LCI_LEV.D11 (Eurostat dataset + labour cost component) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
+        description: Indicator code, e.g. WTO.BAT_BV_M.SI (WTO indicator + service category, partner World), WTO.BAT_BV_M.SI.PHL (the same from one partner, ISO3), ESTAT.I_IUSELL.IND_TOTAL.PC_IND (Eurostat indicator + individual type + unit), ESTAT.ISOC_BDE15AG.ICT (Eurostat dataset + NACE aggregate), ESTAT.ISOC_EB_AIN2.E_AI_TANY (Eurostat dataset + AI indicator), ESTAT.LC_LCI_LEV.D11 (Eurostat dataset + labour cost component) or EB.ENGLISH.TOTAL.PC_RESP (Eurobarometer English speakers).
         data_tests: [not_null]
       - name: indicator_name
         description: Indicator name.

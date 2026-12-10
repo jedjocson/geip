@@ -76,6 +76,10 @@ vars:
   start_year: null # default: end_year - years + 1
   end_year: null   # default: latest year in the raw data
   years: 10        # window size when start_year is not given
+  # WTO partner economies besides the World whose bilateral flows reach core, as WTO codes
+  # (Philippines, India, Viet Nam). Each becomes its own indicator, e.g. WTO.BAT_BV_M.SI.PHL.
+  # fetch_wto.py must download them too (PARAMS["p"]).
+  wto_partners: ["608", "356", "704"]
   # Working-hours overlap (mart_country_timezone_overlap): hours when a workday in home_timezone
   # and a workday in the country's own zone run at the same time, both workday_start_hour to
   # workday_end_hour local time. Winter and summer are measured on fixed dates so builds repeat.

@@ -211,6 +211,23 @@ def test_dbt_builds_core_and_marts(conn, tmp_path):
         ("PHL", "Philippines")]
 
 
+def test_dbt_bilateral_partners_become_their_own_indicators(conn, tmp_path):
+    load_wto(conn, tmp_path / "wto", [
+        rec(reporter="276", name="Germany", year=2024, value=77228.0),
+        rec(reporter="276", name="Germany", year=2024, value=140.0, partner="608", PartnerEconomy="Philippines"),
+        rec(reporter="276", name="Germany", year=2024, value=4327.0, partner="356", PartnerEconomy="India"),
+        rec(reporter="276", name="Germany", year=2024, value=9.0, partner="156", PartnerEconomy="China"),  # not in wto_partners
+    ])
+    build(conn, DB_URL)
+
+    assert core(conn, "SELECT indicator_code, value FROM core.observation WHERE indicator_code LIKE 'WTO.%' ORDER BY 1") == [
+        (IND, 77228e6), (f"{IND}.IND", 4327e6), (f"{IND}.PHL", 140e6)]
+    assert core(conn, f"SELECT indicator_name FROM core.indicator WHERE indicator_code = '{IND}.PHL'") == [
+        ("Services imports: balanced values - Telecommunications, computer, and information services - from Philippines",)]
+    assert core(conn, """SELECT ict_services_imports_usd, ict_imports_from_phl_usd, ict_imports_from_ind_usd, ict_imports_from_vnm_usd
+                         FROM marts.mart_country_year_wide WHERE country_code = 'DEU' AND year = 2024""") == [(77228e6, 140e6, 4327e6, None)]
+
+
 def test_dbt_selection_vars(conn, tmp_path):
     load_wto(conn, tmp_path / "wto", [rec(year=2020), rec(year=2021), rec(reporter="840", name="United States of America", year=2021)])
     q = "SELECT country_code, year FROM core.observation ORDER BY 1, 2"
