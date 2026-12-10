@@ -52,7 +52,7 @@ MUTED = "#c2c2c2"  # context lines
 INK = "#191919"  # direct labels
 RULE = "#9c9c9c"  # median rules
 
-st.set_page_config(page_title="GEIP: where to look for clients", page_icon="🌍", layout="wide")
+st.set_page_config(page_title="Target Market Finder", page_icon="🌍", layout="wide")
 
 
 # --- data --------------------------------------------------------------------------------------
