@@ -19,7 +19,8 @@ Usage:
 
 Environment: DATABASE_URL (as for the ingest scripts) and SLACK_WEBHOOK_URL, a Slack incoming
 webhook. Without SLACK_WEBHOOK_URL the message is printed instead, as with --dry-run.
-GITHUB_SERVER_URL, GITHUB_REPOSITORY and GITHUB_RUN_ID, set by GitHub Actions, add a link to the run.
+The message links to the dashboard (DASHBOARD_URL) and, when GITHUB_SERVER_URL, GITHUB_REPOSITORY and
+GITHUB_RUN_ID are set (GitHub Actions sets them), to the run.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from ingest_wto import ROOT, connect, init_db
 log = logging.getLogger("notify_slack")
 
 MAX_LINES = 10  # per section; the rest is summarised as "and N more"
+DASHBOARD_URL = "https://target-market-finder.streamlit.app"
 
 
 @dataclass
@@ -148,9 +150,11 @@ def message(changes: Changes) -> str:
         ]
         lines += more(len(changes.revisions) - MAX_LINES)
 
+    links = [f"<{DASHBOARD_URL}|View the dashboard>"]
     server, repo, run = (os.environ.get(v) for v in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
     if server and repo and run:
-        lines += ["", f"<{server}/{repo}/actions/runs/{run}|View the run>"]
+        links.append(f"<{server}/{repo}/actions/runs/{run}|View the run>")
+    lines += ["", " · ".join(links)]
     return "\n".join(lines)
 
 
@@ -175,7 +179,12 @@ def main(argv: list[str] | None = None) -> int:
         pass
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    webhook = os.environ.get("SLACK_WEBHOOK_URL", "").strip()
+    webhook = os.environ.get("SLACK_WEBHOOK_URL", "").strip().strip("\"'").strip()  # pasted quotes
+    if webhook and not webhook.startswith("https://"):
+        # Don't log the value: it is a secret.
+        log.error("SLACK_WEBHOOK_URL must be the whole webhook URL, starting with https://hooks.slack.com/ "
+                  "(see SETUP.md, part 3)")
+        return 1
     dry_run = args.dry_run or not webhook
     if not webhook and not args.dry_run:
         log.warning("SLACK_WEBHOOK_URL is not set: printing the message instead of posting it")

@@ -31,7 +31,8 @@ def test_message_lists_new_and_revised_values(monkeypatch):
     assert "• A &amp; B, 2024: 3 countries" in text
     assert "• C, 2024: 1 country" in text
     assert "• Philippines · X · 2020: 1,234,000,000 → 1,300,000,000 current US$ (+5.3%)" in text
-    assert "<https://github.com/o/r/actions/runs/42|View the run>" in text
+    assert text.endswith("<https://target-market-finder.streamlit.app|View the dashboard>"
+                         " · <https://github.com/o/r/actions/runs/42|View the run>")
 
 
 def test_message_truncates_long_lists():
@@ -147,3 +148,16 @@ def test_existing_downloads_count_as_reported_when_the_column_is_added(conn, tmp
     conn.commit()
     notify_slack.init_db(conn)
     assert unreported(conn) == 0
+
+
+def test_webhook_with_quotes_is_accepted_and_without_scheme_is_refused(conn, tmp_path, slack, monkeypatch):
+    load_wto(conn, tmp_path / "v1")
+    build(conn, DB_URL)
+
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "hooks.slack.com/services/x")
+    assert notify_slack.main([]) == 1
+    assert slack == [] and unreported(conn) == 1
+
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", ' "https://hooks.slack.com/services/x"\n')
+    assert notify_slack.main([]) == 0
+    assert len(slack) == 1 and unreported(conn) == 0
