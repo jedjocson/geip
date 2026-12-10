@@ -21,6 +21,10 @@ whose imports are growing fast is a market that is opening up. The dashboard sho
   (`marts.mart_indicator_by_country_year`, `marts.mart_country_year_wide`).
 - **Digital readiness:** the share of people who sell goods or services online (Eurostat), a sign of how
   comfortable a market is with buying and selling digitally (`individuals_selling_online_pct`).
+- **Working-hours overlap:** how many hours a 9-5 workday in Manila (UTC+8, no daylight saving) shares with
+  a 9-5 workday in each country, in European winter and summer (`marts.mart_country_timezone_overlap`). Each
+  country's capital zone comes from the `country_timezones` seed; dbt vars `home_timezone`,
+  `workday_start_hour` and `workday_end_hour` change the assumption.
 - **Freshness:** how many years behind each country's latest figure is (`years_behind`), so a ranking isn't
   built on stale numbers.
 

@@ -90,3 +90,32 @@ models:
         description: Newest year in the data minus this row's year; 0 means current.
       - name: updated_at
         description: When the underlying download was ingested; NULL for seed-backed data (Eurobarometer).
+
+  - name: mart_country_timezone_overlap
+    description: >
+      One row per country with its time zone and how many working hours it shares with Manila.
+      Both workdays run 9:00-17:00 local time (vars home_timezone, workday_start_hour,
+      workday_end_hour). Winter and summer are measured on fixed dates (vars overlap_winter_date,
+      overlap_summer_date) because Europe changes its clocks and the Philippines doesn't.
+    columns:
+      - name: country_code
+        description: ISO3 country code.
+        data_tests: [not_null]
+      - name: country_name
+        description: Country name.
+        data_tests: [not_null]
+      - name: timezone
+        description: IANA time zone of the capital (country_timezones seed).
+        data_tests: [not_null]
+      - name: utc_offset_winter_h
+        description: Hours ahead of UTC on the winter reference date (e.g. 1 for Germany).
+        data_tests: [not_null]
+      - name: utc_offset_summer_h
+        description: Hours ahead of UTC on the summer reference date (e.g. 2 for Germany).
+        data_tests: [not_null]
+      - name: ph_overlap_winter_h
+        description: Hours both a 9-5 Manila workday and a 9-5 local workday are running, winter (European standard time).
+        data_tests: [not_null]
+      - name: ph_overlap_summer_h
+        description: The same in summer (European daylight-saving time).
+        data_tests: [not_null]
