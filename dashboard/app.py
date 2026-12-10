@@ -40,6 +40,9 @@ HOME_UTC_OFFSET = 8  # Asia/Manila, no daylight saving
 WORKDAY = (9, 17)
 
 HIGHLIGHT = "#257de0"  # categorical slot 1; every single-series mark uses it
+# Categorical palette in fixed slot order (dataviz skill, light mode; passes the adjacent-pair checks for
+# stacked bars). Each scoring indicator owns one slot, so its color never changes when others are hidden.
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 # The theme is pinned to light in .streamlit/config.toml, so these are light-surface steps.
 MUTED = "#c2c2c2"  # context lines
 INK = "#191919"  # direct labels
@@ -151,6 +154,70 @@ def ranked_bars(df: pd.DataFrame, x: str, x_title: str, x_format: str, tooltip_e
     ).properties(height=34 * len(df) + 20)
 
 
+# --- scoring -------------------------------------------------------------------------------------
+
+# Indicators sales can weight: key (URL parameter w_<key>), label, shortlist column, default weight,
+# tooltip format. Order = color slot. GVA share and labour cost cut both ways, so their direction is a
+# switch (URL parameter hi_<key>); every other indicator is higher-is-better.
+SCORED = [
+    ("size", "Market size", "imports_bn", 3, ",.1f"),
+    ("growth", "Growth", "growth_pa", 2, "+.1f"),
+    ("selling", "Selling online", "selling_pct", 1, ".0f"),
+    ("gva", "ICT share of GVA", "gva_pct", 0, ".1f"),
+    ("ai", "AI adoption", "ai_pct", 1, ".0f"),
+    ("labour", "ICT labour cost", "labour_eur", 1, ".1f"),
+    ("english", "English speakers", "english_pct", 1, ".0f"),
+    ("overlap", f"{HOME_CITY} overlap", "overlap_winter_h", 1, "g"),
+]
+COLOR_OF = {label: SERIES[i] for i, (_, label, *_rest) in enumerate(SCORED)}
+DIRECTED = {"gva": True, "labour": True}  # default: higher is better
+
+
+def query_int(name: str, default: int) -> int:
+    try:
+        return min(5, max(0, int(st.query_params.get(name, default))))
+    except ValueError:
+        return default
+
+
+def reset_priorities() -> None:
+    for key, _, _, default, _ in SCORED:
+        st.session_state[f"w_{key}"] = default
+    for key, default in DIRECTED.items():
+        st.session_state[f"hi_{key}"] = default
+
+
+def score(short: pd.DataFrame, indicators: list, weights: dict, higher: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Weighted score 0-100 per country and each indicator's contribution to it.
+
+    Each indicator is turned into a rank among the countries shown (0 = lowest, 100 = highest, ties share
+    the average), flipped where lower is better. A country missing an indicator is scored on the rest:
+    weights are re-divided over what it has, and `coverage` says how much of the total weight that is.
+    """
+    parts, total = [], sum(weights[k] for k, *_ in indicators)
+    for key, label, col, _, fmt in indicators:
+        w = weights[key]
+        if not w:
+            continue
+        v = pd.to_numeric(short[col], errors="coerce")
+        n = v.notna().sum()
+        r = (v.rank(method="average") - 1) / (n - 1) if n > 1 else v.notna().astype(float)
+        if not higher.get(key, True):
+            r = 1 - r
+        parts.append(pd.DataFrame({"country_name": short["country_name"], "indicator": label, "weight": w,
+                                   "rank_score": r * 100, "value": v, "fmt": fmt}))
+    if not parts:
+        return short.assign(score=None, coverage=None), pd.DataFrame()
+    long_parts = pd.concat(parts).dropna(subset=["rank_score"])
+    have = long_parts.groupby("country_name")["weight"].sum()
+    long_parts["contribution"] = long_parts["rank_score"] * long_parts["weight"] / long_parts["country_name"].map(have)
+    scored = short.assign(
+        score=short["country_name"].map(long_parts.groupby("country_name")["contribution"].sum()),
+        coverage=short["country_name"].map(have / total * 100).fillna(0),
+    )
+    return scored, long_parts
+
+
 # --- page --------------------------------------------------------------------------------------
 
 long, latest, overlap = load()
@@ -185,6 +252,35 @@ if not picked:
     st.stop()
 if y0 == y1:
     st.info("Pick a period of at least two years to see growth.")
+
+available = {"gva": has_gva, "ai": has_ai, "labour": has_labour, "overlap": has_overlap}
+indicators = [i for i in SCORED if available.get(i[0], True)]
+for key, _, _, default, _ in SCORED:  # first visit: start from the URL, else the defaults
+    st.session_state.setdefault(f"w_{key}", query_int(f"w_{key}", default))
+for key, default in DIRECTED.items():
+    st.session_state.setdefault(f"hi_{key}", st.query_params.get(f"hi_{key}", str(int(default))) != "0")
+with st.expander("Your priorities: weight the indicators that matter for this deal", expanded=True):
+    st.caption("0 ignores an indicator, 5 makes it count five times as much as a 1. The score ranks the countries "
+               "shown, so changing the country filter changes it too. The URL keeps your weights: copy it to share "
+               "this view.")
+    cols = st.columns(4)
+    weights = {}
+    for i, (key, label, *_rest) in enumerate(indicators):
+        weights[key] = cols[i % 4].slider(label, 0, 5, key=f"w_{key}")
+    d1, d2, d3 = st.columns([2, 2, 1])
+    higher = {}
+    if has_labour:
+        higher["labour"] = d1.toggle("Higher labour cost is better", key="hi_labour",
+                                     help="On: clients who can pay more and save most by outsourcing. "
+                                          "Off: cheaper markets, but cheaper local competition too.")
+    if has_gva:
+        higher["gva"] = d2.toggle("Bigger ICT sector is better", key="hi_gva",
+                                  help="On: tech-savvy buyers. Off: fewer strong local suppliers to compete with.")
+    d3.button("Reset to defaults", on_click=reset_priorities)
+for key in weights:
+    st.query_params[f"w_{key}"] = str(weights[key])
+for key, on in higher.items():
+    st.query_params[f"hi_{key}"] = str(int(on))
 
 in_scope = long[long["country_code"].isin(picked)]
 in_period = in_scope[in_scope["year"].between(y0, y1)]
@@ -239,13 +335,19 @@ for code in picked:
         "overlap_summer_h": overlap_of["ph_overlap_summer_h"].get(code),
         "years_behind": int(y1 - last_imp["year"].iloc[0]) if len(last_imp) else None,
     })
-short = pd.DataFrame(rows).sort_values("imports_bn", ascending=False, na_position="last")
+short = pd.DataFrame(rows)
 for c in ("growth_pa", "last_yoy"):  # fractions -> percent for display
     short[c] = pd.to_numeric(short[c]) * 100
+short, contrib = score(short, indicators, weights, higher)
+short = short.sort_values(["score", "imports_bn"], ascending=False, na_position="last")
 
 top = short.dropna(subset=["imports_bn"]).head(1)
 fastest = short.dropna(subset=["growth_pa"]).sort_values("growth_pa", ascending=False).head(1)
-k1, k2, k3 = st.columns(3)
+best = short.dropna(subset=["score"]).head(1)
+k0, k1, k2, k3 = st.columns(4)
+if len(best):
+    k0.metric("Best match for your priorities", best["country_name"].iloc[0],
+              f"score {best['score'].iloc[0]:.0f} of 100", delta_color="off", delta_arrow="off")
 if len(top):
     k1.metric(f"Largest market, {int(top['imports_year'].iloc[0])}", top["country_name"].iloc[0],
               f"US$ {top['imports_bn'].iloc[0]:,.1f} bn of ICT services imports", delta_color="off", delta_arrow="off")
@@ -256,8 +358,8 @@ k3.metric("Countries compared", len(picked), f"{y0}–{y1}", delta_color="off", 
 
 st.subheader("Shortlist")
 st.caption(
-    f"Latest values within {y0}–{y1}. Growth is the average yearly change in ICT services imports between "
-    "the first and last year in the period. Click a column header to sort."
+    f"Latest values within {y0}–{y1}, best match for your priorities first. Growth is the average yearly change "
+    "in ICT services imports between the first and last year in the period. Click a column header to sort."
 )
 missing = [name for name, has in (("ICT share of GVA (Eurostat isoc_bde15ag)", has_gva),
                                   ("AI adoption (Eurostat isoc_eb_ain2)", has_ai),
@@ -266,7 +368,7 @@ missing = [name for name, has in (("ICT share of GVA (Eurostat isoc_bde15ag)", h
 if missing:
     st.caption(f"{' and '.join(missing)} {'isn' if len(missing) == 1 else 'aren'}'t loaded yet; "
                f"{'it appears' if len(missing) == 1 else 'they appear'} after the next pipeline run.")
-shown = ["country_name", "imports_bn", "imports_year", "growth_pa", "last_yoy", "selling_pct", "selling_year",
+shown = ["country_name", "score", "coverage", "imports_bn", "imports_year", "growth_pa", "last_yoy", "selling_pct", "selling_year",
          *(["gva_pct", "gva_year"] if has_gva else []), *(["ai_pct", "ai_year"] if has_ai else []),
          *(["labour_eur", "labour_year"] if has_labour else []), "english_pct",
          *(["overlap_winter_h", "overlap_summer_h"] if has_overlap else []), "years_behind"]
@@ -276,6 +378,12 @@ st.dataframe(
     width="stretch",
     column_config={
         "country_name": st.column_config.TextColumn("Country"),
+        "score": st.column_config.ProgressColumn("Score", format="%.0f", min_value=0, max_value=100,
+                                                 help="Weighted average of each indicator's rank among the countries "
+                                                      "shown (0 = lowest, 100 = highest), using your priorities"),
+        "coverage": st.column_config.NumberColumn("Data for score", format="%.0f%%",
+                                                  help="Share of your total weight this country has data for. "
+                                                       "Below 100%, the score leaves the missing indicators out."),
         "imports_bn": st.column_config.NumberColumn("ICT imports (US$ bn)", format="%.1f",
                                                     help="Market size: imports of ICT services from the world, current US$"),
         "imports_year": st.column_config.NumberColumn("Year", format="%d"),
@@ -312,6 +420,31 @@ st.dataframe(
     },
 )
 
+if len(contrib):
+    st.subheader("What drives each score")
+    st.caption("Each segment is one indicator's share of the score: its rank among the countries shown times its "
+               "weight. Hover a segment for the underlying value.")
+    order = list(short.dropna(subset=["score"])["country_name"])
+    contrib = contrib[contrib["country_name"].isin(order)].copy()
+    contrib["value_text"] = [format(v, f) if pd.notna(v) else "–" for v, f in zip(contrib["value"], contrib["fmt"])]
+    used = [label for _, label, *_rest in indicators if label in set(contrib["indicator"])]
+    colors = alt.Scale(domain=used, range=[COLOR_OF[u] for u in used])
+    contrib["slot"] = contrib["indicator"].map({u: i for i, u in enumerate(used)})
+    bars = alt.Chart(contrib).mark_bar(height={"band": 0.7}, stroke="white", strokeWidth=2).encode(
+        y=alt.Y("country_name:N", sort=order, title=None),
+        x=alt.X("contribution:Q", title="Score (0-100)", stack="zero", scale=alt.Scale(domain=[0, 100])),
+        color=alt.Color("indicator:N", scale=colors, sort=used, title=None, legend=alt.Legend(orient="top")),
+        order=alt.Order("slot:Q"),
+        tooltip=[alt.Tooltip("country_name:N", title="Country"), alt.Tooltip("indicator:N", title="Indicator"),
+                 alt.Tooltip("value_text:N", title="Value"),
+                 alt.Tooltip("rank_score:Q", title="Rank among shown (0-100)", format=".0f"),
+                 alt.Tooltip("weight:Q", title="Weight"),
+                 alt.Tooltip("contribution:Q", title="Points of score", format=".1f")],
+    )
+    totals = alt.Chart(short.dropna(subset=["score"])).mark_text(align="left", dx=6, color=INK).encode(
+        y=alt.Y("country_name:N", sort=order), x="score:Q", text=alt.Text("score:Q", format=".0f"))
+    st.altair_chart((bars + totals).properties(height=34 * len(order) + 60), width="stretch")
+
 st.subheader("Size against momentum")
 st.caption("Top right: big markets that are still growing fast. The grey lines mark the medians of the countries shown.")
 sc = short.dropna(subset=["imports_bn", "growth_pa"])
@@ -322,6 +455,7 @@ if len(sc):
                 axis=alt.Axis(values=[5, 10, 15, 20, 30, 40, 60, 80, 100], format=",.0f")),
         y=alt.Y("growth_pa:Q", title=f"Average growth per year, {y0}–{y1} (%)"),
         tooltip=[alt.Tooltip("country_name:N", title="Country"),
+                 alt.Tooltip("score:Q", title="Score", format=".0f"),
                  alt.Tooltip("imports_bn:Q", title="US$ bn", format=",.1f"),
                  alt.Tooltip("growth_pa:Q", title="Growth / yr (%)", format="+.1f"),
                  alt.Tooltip("selling_pct:Q", title="Sell online (%)", format=".0f"),
@@ -506,6 +640,9 @@ with st.expander("About the data"):
 - **Working-hours overlap**: hours when a 9:00–17:00 workday in {HOME_CITY} (UTC+{HOME_UTC_OFFSET}, no daylight
   saving) and a 9:00–17:00 workday in the country's capital run at the same time, on 15 January (winter) and
   15 July (summer). No lunch break; time zones from the IANA database via Postgres.
+- **Score**: your weighted average of each indicator's rank among the countries shown (0 = lowest, 100 =
+  highest). Ranks, not raw values, so one outlier such as Ireland's ICT share doesn't flatten everyone else. A
+  country missing an indicator is scored on the ones it has; "Data for score" shows how much of the weight that is.
 - **What the data doesn't say**: imports measure cross-border purchases only, not a country's whole ICT market,
   and nothing about competition, regulation or how easy a market is to sell into.
 - Last refreshed: {loaded:%Y-%m-%d %H:%M} UTC. Refreshed weekly by the pipeline (GitHub Actions → dbt).

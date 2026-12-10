@@ -25,6 +25,9 @@ whose imports are growing fast is a market that is opening up. The dashboard sho
   a 9-5 workday in each country, in European winter and summer (`marts.mart_country_timezone_overlap`). Each
   country's capital zone comes from the `country_timezones` seed; dbt vars `home_timezone`,
   `workday_start_hour` and `workday_end_hour` change the assumption.
+- **Priorities:** sales weights each indicator 0-5 and the dashboard ranks countries by the weighted average
+  of their ranks on each, with a breakdown of what drives each score. Weights live in the URL, so a view can
+  be shared.
 - **Freshness:** how many years behind each country's latest figure is (`years_behind`), so a ranking isn't
   built on stale numbers.
 
