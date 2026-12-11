@@ -213,6 +213,25 @@ steps from the repository folder whenever you want a new or updated list (setup 
 `datasources/` is gitignored, so the lead files stay on your machine and in Supabase; keep it that way, as the
 repository is public.
 
+**Or on GitHub Actions.** The **Leads** workflow (`.github/workflows/leads.yml`) runs the same steps, 1 to 5
+and then 3 and 4 again, but only when you start it: **Actions → Leads → Run workflow**, or
+`gh workflow run leads.yml`. It never runs on a schedule. Its inputs are the searches and credits it may spend
+(`max_queries`, default 50; `max_pages`, default 200), `older_than` (days) and `skip_firecrawl`. The runner
+starts empty each time, so the fetchers skip what is already in Supabase (`--skip-loaded`), not just what is on
+disk. Workflow logs of a public repository are public, so the fetchers there log PDL ids only
+(`--redact-logs`), and the lead files are never uploaded or cached. Besides the `SUPABASE_DB_*` secrets of
+part 3, add these repository secrets:
+
+| Secret | Value |
+|---|---|
+| `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_WAREHOUSE` | as in `.env` |
+| `SNOWFLAKE_PRIVATE_KEY` | the contents of the `.p8` file (or set `SNOWFLAKE_PASSWORD` instead) |
+| `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`, `SNOWFLAKE_ROLE`, `SNOWFLAKE_DATABASE`, `SNOWFLAKE_SCHEMA` | optional, as in `.env` |
+| `SERPAPI_API_KEY`, `FIRECRAWL_API_KEY` | as in `.env` |
+
+A run that stops at SerpApi's hourly limit or Firecrawl's credits still loads and builds what it got, and is
+marked failed; start it again later and it carries on.
+
 ### Metabase (optional, local only)
 
 Metabase still works for exploring the data on your own machine:

@@ -316,3 +316,23 @@ def test_newest_saved_company_list_wins_even_when_restoring_an_older_one(conn, t
     assert "loaded" in ingest(conn, tmp_path)
     build(conn, DB_URL)
     assert set(leads(conn)) == {"A1"}
+
+
+def test_companies_already_in_the_database_are_skipped_and_logs_can_be_redacted(tmp_path, caplog):
+    write_companies(tmp_path)
+    s = FakeSession(FakeResponse(), FakeResponse(400, b'{"error": "bad q for 777 - bar restaurant"}'))
+    loaded = {"B2": 0.0, "C3": 9e12}  # B2 searched in 1970, C3 recently
+    counts = fetch_serpapi.fetch(tmp_path, KEY, session=s, loaded=loaded, redact=True)
+    assert counts == {"searched": 1, "fresh": 2, "failed": 1, "over_budget": 0}  # A1 failed, D4 searched
+    assert "777" not in caplog.text and "quiet co" not in caplog.text and "bad q" not in caplog.text
+    assert "A1: HTTP 400" in caplog.text
+    s = FakeSession()
+    assert fetch_serpapi.fetch(tmp_path, KEY, session=s, loaded=loaded, older_than_days=90)["searched"] == 2
+
+
+def test_loaded_in_db_needs_both_endpoints(conn, tmp_path):
+    write_companies(tmp_path)
+    write_serpapi(tmp_path)
+    (tmp_path / "serpapi" / "C3" / "maps.json").unlink()
+    ingest(conn, tmp_path)
+    assert set(fetch_serpapi.loaded_in_db(conn)) == {"A1", "B2"}
