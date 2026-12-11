@@ -125,3 +125,45 @@ models:
       - name: ph_overlap_summer_h
         description: The same in summer (European daylight-saving time).
         data_tests: [not_null]
+
+  - name: mart_leads
+    description: >
+      One row per People Data Labs company (small, recently founded, no website in PDL) in the dashboard's
+      countries: its LinkedIn page, and the business contact details Google
+      (SerpApi) has for it. Business contact points only: generic mailboxes, company phone numbers and
+      pages, no people.
+    columns:
+      - name: pdl_id
+        description: People Data Labs company id.
+        data_tests: [unique, not_null]
+      - name: company_name
+        data_tests: [not_null]
+      - name: country_code
+        description: ISO3 country code, from the pdl_countries seed.
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [DNK, FRA, DEU, IRL, ITA, NOR, POL, SWE, CHE, GBR]}}
+      - name: linkedin_url
+        description: The company's LinkedIn page, from PDL, with https:// added.
+        data_tests: [not_null]  # https:// checked by assert_leads_linkedin_urls_are_links
+      - name: searched_at
+        description: When fetch_serpapi.py last searched the company; NULL if never.
+      - name: found_website
+        description: The company's website, from Google.
+      - name: phone
+        description: Phone number of the company's Google Maps listing.
+      - name: generic_email
+        description: A generic mailbox (info@, contact@, ...) seen in Google results.
+      - name: address
+        description: Address of the company's Google Maps listing.
+      - name: maps_url
+        description: Link to the Google Maps listing.
+      - name: contact_channels
+        description: Channels found, comma-separated, in the order phone, email, website, facebook, instagram.
+      - name: contactable
+        description: At least one channel found. A LinkedIn page alone doesn't count.
+        data_tests: [not_null]
+      - name: match_confidence
+        description: high = every detail comes from a result naming the company; low = check before use; none = nothing found.
+        data_tests:
+          - accepted_values: {arguments: {values: [high, low, none]}}

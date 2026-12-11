@@ -11,13 +11,12 @@ app's Secrets on Streamlit Community Cloud), else the environment, else DATABASE
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 import altair as alt
 import pandas as pd
 import psycopg
 import streamlit as st
+
+from db import database_url
 
 IMPORTS = "WTO.BAT_BV_M.SI"
 # The same imports from one partner: us and the two competitors buyers compare us with. Name, color slot.
@@ -56,26 +55,6 @@ st.set_page_config(page_title="Target Market Finder", page_icon="🌍", layout="
 
 
 # --- data --------------------------------------------------------------------------------------
-
-def database_url() -> str:
-    try:
-        if "DASHBOARD_DATABASE_URL" in st.secrets:
-            return st.secrets["DASHBOARD_DATABASE_URL"]
-    except FileNotFoundError:  # no secrets.toml at all
-        pass
-    if url := os.environ.get("DASHBOARD_DATABASE_URL") or os.environ.get("DATABASE_URL"):
-        return url
-    try:
-        from dotenv import dotenv_values
-
-        env = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
-        if url := env.get("DASHBOARD_DATABASE_URL") or env.get("DATABASE_URL"):
-            return url
-    except ImportError:
-        pass
-    st.error("No database configured: set DASHBOARD_DATABASE_URL in .streamlit/secrets.toml (see SETUP.md).")
-    st.stop()
-
 
 @st.cache_data(ttl=3600, show_spinner="Loading data…")
 def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -353,6 +332,10 @@ for c in ("growth_pa", "last_yoy"):  # fractions -> percent for display
     short[c] = pd.to_numeric(short[c]) * 100
 short, contrib = score(short, indicators, weights, higher)
 short = short.sort_values(["score", "imports_bn"], ascending=False, na_position="last")
+# The Leads page sorts companies by this ranking: the countries scored, best first, as code -> rank.
+code_of = {name: code for code, name in names.items()}
+st.session_state["country_rank"] = {code_of[n]: i for i, n in
+                                    enumerate(short.dropna(subset=["score"])["country_name"], start=1)}
 
 top = short.dropna(subset=["imports_bn"]).head(1)
 fastest = short.dropna(subset=["growth_pa"]).sort_values("growth_pa", ascending=False).head(1)

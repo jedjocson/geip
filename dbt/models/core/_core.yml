@@ -51,3 +51,9 @@ models:
     columns:
       - name: old_value
         data_tests: [not_null]
+
+  - name: company
+    description: One row per company in the newest People Data Labs list.
+    columns:
+      - name: pdl_id
+        data_tests: [unique, not_null]
