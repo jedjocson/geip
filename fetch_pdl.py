@@ -4,7 +4,8 @@ The query reads People Data Labs' free company dataset (a Snowflake Marketplace 
 companies in the dashboard's 10 countries. The CSV has a header row (the query's column names, as
 Snowflake returns them) and one row per company; NULLs are written as empty fields. The file is replaced
 only after the whole result has been fetched and checked, so a failed run leaves the previous file
-untouched.
+untouched. Afterwards it adds the new companies to datasources/pdl/linkedin_checks.csv, the checklist
+for the LinkedIn check done by hand (see linkedin_checks.py).
 
 Connection settings come from the environment (or .env):
 
@@ -34,6 +35,8 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+import linkedin_checks
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCES = ROOT / "datasources"
@@ -163,6 +166,11 @@ def main(argv: list[str] | None = None) -> int:
         fetch(args.sources, args.query)
     except FetchError as exc:
         log.error("pdl: fetch failed, keeping existing file: %s", exc)
+        return 1
+    try:  # add the new companies to the LinkedIn checklist
+        linkedin_checks.sync(args.sources)
+    except linkedin_checks.ChecksError as exc:
+        log.error("pdl: companies saved, but the LinkedIn checklist was not updated: %s", exc)
         return 1
     return 0
 

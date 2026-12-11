@@ -4,6 +4,12 @@ with raw_rows as (
     select file_id, count(*) as n from {{ source('raw', 'wto_observations') }} group by 1
     union all
     select file_id, count(*) from {{ source('raw', 'eurostat_observations') }} group by 1
+    union all
+    select file_id, count(*) from {{ source('raw', 'pdl_companies') }} group by 1
+    union all
+    select file_id, count(*) from {{ source('raw', 'linkedin_checks') }} group by 1
+    union all
+    select file_id, count(*) from {{ source('raw', 'serper_results') }} group by 1
 )
 
 select f.file_id, f.source, f.rows_parsed, f.rows_loaded, coalesce(sum(r.n), 0) as raw_rows

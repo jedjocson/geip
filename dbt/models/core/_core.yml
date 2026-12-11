@@ -51,3 +51,12 @@ models:
     columns:
       - name: old_value
         data_tests: [not_null]
+
+  - name: company
+    description: One row per company in the newest People Data Labs list, with the LinkedIn check done by hand.
+    columns:
+      - name: pdl_id
+        data_tests: [unique, not_null]
+      - name: linkedin_page
+        data_tests:
+          - accepted_values: {arguments: {values: [exists, gone, wrong_company]}}

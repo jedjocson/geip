@@ -1,4 +1,5 @@
--- Global Economic Intelligence Platform: raw storage for WTO Timeseries API and Eurostat ingestion.
+-- Global Economic Intelligence Platform: raw storage for WTO Timeseries API and Eurostat ingestion, and for
+-- the lead files (People Data Labs companies, the LinkedIn checklist, Serper searches) loaded by ingest_leads.py.
 -- Safe to run repeatedly. The staging, core and marts schemas are built by dbt (see dbt/).
 
 -- ingest_wto.py and ingest_eurostat.py may both apply this file at once (parallel workflow jobs);
@@ -10,7 +11,7 @@ CREATE SCHEMA IF NOT EXISTS raw;
 -- One row per distinct download. sha256 (over the parsed rows) makes reruns idempotent.
 CREATE TABLE IF NOT EXISTS raw.files (
     file_id         serial PRIMARY KEY,
-    source          text        NOT NULL,          -- 'wto' or 'eurostat'
+    source          text        NOT NULL,          -- wto, eurostat, pdl, linkedin_checks or serper
     path            text        NOT NULL,
     sha256          char(64)    NOT NULL UNIQUE,
     ingested_at     timestamptz NOT NULL DEFAULT now(),
@@ -119,3 +120,49 @@ CREATE UNIQUE INDEX IF NOT EXISTS eurostat_observations_dims_key ON raw.eurostat
 -- Earlier versions of notify_slack.py tracked reported downloads here; it now compares the wide mart
 -- with a snapshot (notify schema). No-op afterwards.
 ALTER TABLE raw.files DROP COLUMN IF EXISTS notified_at;
+
+-- When the lead files (ingest_leads.py) were last saved on disk: their newest version is the one with the
+-- latest modified_at, not the latest load. NULL for WTO and Eurostat downloads. No-op afterwards.
+ALTER TABLE raw.files ADD COLUMN IF NOT EXISTS modified_at timestamptz;
+
+-- Every row of datasources/pdl/companies.csv (fetch_pdl.py), as text, exactly as in the CSV (empty
+-- fields as NULL). Each version of the file is one raw.files row (source pdl).
+CREATE TABLE IF NOT EXISTS raw.pdl_companies (
+    file_id         integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
+    id              text    NOT NULL,       -- PDL company id
+    name            text,
+    website         text,
+    linkedin_url    text,                   -- as PDL stores it: linkedin.com/company/<slug>
+    industry        text,
+    size            text,                   -- employee range, e.g. 1-10
+    founded         text,
+    country         text,                   -- lowercase English name, e.g. united kingdom
+    PRIMARY KEY (file_id, id)
+);
+
+-- Every row of datasources/pdl/linkedin_checks.csv, the LinkedIn check done by hand (linkedin_checks.py).
+-- Company facts only. Each saved version of the file is one raw.files row (source linkedin_checks).
+CREATE TABLE IF NOT EXISTS raw.linkedin_checks (
+    file_id                 integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
+    pdl_id                  text    NOT NULL,
+    name                    text,
+    country                 text,
+    linkedin_url            text,
+    linkedin_page           text,       -- exists, gone, wrong_company; NULL = not checked yet
+    website_on_linkedin     text,
+    last_activity           text,       -- 2026-11 or 2026-11-20
+    employees_on_linkedin   integer,
+    notes                   text,
+    checked_by              text,
+    checked_at              date,
+    PRIMARY KEY (file_id, pdl_id)
+);
+
+-- Every Serper.dev response (fetch_serper.py), unchanged: one raw.files row (source serper) and one row
+-- here per datasources/serper/<pdl_id>/<endpoint>.json version.
+CREATE TABLE IF NOT EXISTS raw.serper_results (
+    file_id         integer PRIMARY KEY REFERENCES raw.files(file_id) ON DELETE CASCADE,
+    pdl_id          text    NOT NULL,
+    endpoint        text    NOT NULL CHECK (endpoint IN ('search', 'places')),
+    response        jsonb   NOT NULL
+);
