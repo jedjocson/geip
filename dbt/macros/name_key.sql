@@ -37,3 +37,14 @@ end
 {% macro url_host(url) -%}
 lower(substring({{ url }} from '^(?:[a-zA-Z]+://)?(?:www\.)?([^/:?#]+)'))
 {%- endmacro %}
+
+{#- A website as Google Maps or the knowledge panel gives it, without a query string made only of
+    tracking parameters (?utm_source=...): https://x.com/?utm_source=google -> https://x.com/ -#}
+{% macro strip_tracking(url) -%}
+regexp_replace(nullif({{ url }}, ''), '\?(utm_[a-z_]+=[^&#]*&?)+(#.*)?$', '')
+{%- endmacro %}
+
+{#- True when a host is a social network or another site that is not the company's own website. -#}
+{% macro social_host(host) -%}
+({{ host }} ~ '(^|\.)(linkedin|facebook|instagram|twitter|x|youtube|tiktok|wikipedia|google|pinterest|tripadvisor|yelp)\.[a-z.]+$')
+{%- endmacro %}

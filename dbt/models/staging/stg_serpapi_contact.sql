@@ -1,5 +1,7 @@
 -- Every contact detail the SerpApi results offer for a company, one row per candidate, before choosing.
---   channel    phone, email, website, facebook or instagram
+--   channel    phone, email, website, facebook or instagram. A "website" on Google Maps or in the knowledge
+--              panel that is really a Facebook or Instagram page counts as that; a LinkedIn or other
+--              social page is dropped (it is not the company's site, and Firecrawl can't scrape it)
 --   matched    the result carrying it names the company (macro names_match on the title, or on the
 --              website's domain); unmatched candidates are kept only where the search was specific
 --              enough to be worth a look (the first Maps result, the knowledge panel)
@@ -16,7 +18,7 @@ places as (
         (p.value ->> 'position')::integer as position,
         p.value ->> 'title' as title,
         nullif(p.value ->> 'phone', '') as phone,
-        nullif(p.value ->> 'website', '') as website,
+        {{ strip_tracking('p.value ->> \'website\'') }} as website,
         {{ names_match(name_key('p.value ->> \'title\''), 'c.name_key') }} as matched
     from {{ ref('stg_serpapi_result') }} r
     join company c using (pdl_id)
@@ -27,7 +29,7 @@ places as (
 knowledge as (
     select
         r.pdl_id,
-        nullif(r.response -> 'knowledge_graph' ->> 'website', '') as website,
+        {{ strip_tracking('r.response -> \'knowledge_graph\' ->> \'website\'') }} as website,
         {{ names_match(name_key('r.response -> \'knowledge_graph\' ->> \'title\''), 'c.name_key') }} as matched
     from {{ ref('stg_serpapi_result') }} r
     join company c using (pdl_id)
@@ -71,20 +73,40 @@ emails as (
     where length(name_key) >= 4
 ),
 
+-- The websites Google Maps and the knowledge panel give, sorted by what they really are.
+given_websites as (
+    select
+        pdl_id,
+        website,
+        matched,
+        priority,
+        case
+            when {{ url_host('website') }} ~ '(^|\.)facebook\.com$' then 'facebook'
+            when {{ url_host('website') }} ~ '(^|\.)instagram\.com$' then 'instagram'
+            when {{ social_host(url_host('website')) }} then null
+            else 'website'
+        end as channel
+    from (
+        select pdl_id, website, matched, 10 + position as priority
+        from places where matched or position = 1
+        union all
+        select pdl_id, website, matched, 30
+        from knowledge
+    ) w
+    where website is not null
+),
+
 candidates as (
     select pdl_id, 'phone' as channel, phone as value, matched, 10 + position as priority
     from places where phone is not null and (matched or position = 1)
     union all
-    select pdl_id, 'website', website, matched, 10 + position
-    from places where website is not null and (matched or position = 1)
-    union all
-    select pdl_id, 'website', website, matched, 30
-    from knowledge where website is not null
+    select pdl_id, channel, website, matched, priority
+    from given_websites where channel is not null
     union all
     select pdl_id, 'website', link, true, 50 + position
     from organic_matched
     where host_matched
-      and host !~ '(^|\.)(linkedin|facebook|instagram|twitter|x|youtube|tiktok|wikipedia|google)\.[a-z.]+$'
+      and not {{ social_host('host') }}
     union all
     select pdl_id, 'facebook', link, true, 50 + position
     from organic_matched where title_matched and host ~ '(^|\.)facebook\.com$'

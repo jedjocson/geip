@@ -19,7 +19,15 @@ website as (
 ),
 
 scraped as (
-    select f.pdl_id, f.home_status, f.scraped_at
+    select
+        f.pdl_id,
+        case
+            when f.home_error = 'SCRAPE_DNS_RESOLUTION_ERROR' then 'no such domain'
+            when f.home_status between 200 and 399 then 'up'
+            when f.home_status is not null then 'HTTP ' || f.home_status
+            else f.home_error
+        end as website_status,
+        f.scraped_at
     from {{ ref('stg_firecrawl_result') }} f
     join website w on w.pdl_id = f.pdl_id and f.website = w.website
 ),
@@ -84,7 +92,7 @@ select
     c.linkedin_url,
     c.searched_at,
     x.found_website,
-    s.home_status as website_status,
+    s.website_status,
     s.scraped_at as website_scraped_at,
     x.phone,
     x.generic_email,

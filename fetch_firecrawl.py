@@ -13,7 +13,8 @@ Both answers are saved together in datasources/firecrawl/<pdl_id>.json, with the
     {"website": "<found_website>", "pages": [{"page": "home", "url": ..., "response": {...}}, ...]}
 
 The contact details are picked out of the pages by dbt (stg_firecrawl_contact), not here. A site that
-answers with an error page (404, 403, ...) is saved too: dbt reports its status.
+answers with an error page (404, 403, ...), or whose domain doesn't exist any more (Firecrawl's
+SCRAPE_DNS_RESOLUTION_ERROR), is saved too: dbt reports it as the website's status.
 
 A company whose file is there and is for its current website is skipped, so a rerun only scrapes what
 is missing or whose website changed; pass --older-than 90 to scrape again files more than 90 days old,
@@ -63,6 +64,8 @@ MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_MAX_PAGES = 200
 DEFAULT_INTERVAL = 6.5  # seconds between requests: the free plan allows 10 scrapes a minute
 PAGES = ("home", "contact")
+# Unsuccessful answers that are a finding about the site, not a failure to retry: saved like a page.
+SITE_GONE = {"SCRAPE_DNS_RESOLUTION_ERROR"}
 
 # Contact pages, best first, matched against a link's path (lowercased). Same site only.
 CONTACT_PATHS = [
@@ -224,12 +227,18 @@ def _read_capped(resp) -> bytes:
 
 
 def _parse(blob: bytes) -> dict:
+    """The answer as a dict: a page (success true), or a site that doesn't exist (SITE_GONE)."""
     try:
         doc = json.loads(blob)
     except ValueError:
         raise FetchError(f"response is not JSON ({blob[:80]!r})") from None
-    if not isinstance(doc, dict) or doc.get("success") is not True or not isinstance(doc.get("data"), dict):
+    if not isinstance(doc, dict):
         raise FetchError(f"unexpected response ({blob[:120]!r})")
+    if doc.get("success") is False and doc.get("code") in SITE_GONE:
+        return doc
+    if doc.get("success") is not True or not isinstance(doc.get("data"), dict):
+        code = doc.get("code")
+        raise FetchError(f"unexpected response{f' {code}' if isinstance(code, str) else ''} ({blob[:120]!r})")
     return doc
 
 

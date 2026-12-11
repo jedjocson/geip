@@ -201,7 +201,7 @@ def test_mart_leads_takes_details_from_the_website(conn, tmp_path):
     assert a["generic_email"] == "contact@777bar-restaurant.fr"  # the site beats the Google snippet's info@
     assert a["facebook_url"] == "https://www.facebook.com/777bar/"  # not the share button
     assert a["phone"] == "+33 4 00 00 00"  # the matched Google Maps listing still comes first
-    assert a["website_status"] == 200 and a["website_scraped_at"] is not None
+    assert a["website_status"] == "up" and a["website_scraped_at"] is not None
     assert a["contact_channels"] == "phone, email, website, facebook" and a["match_confidence"] == "high"
 
     phones = {r[0] for r in conn.execute(
@@ -233,3 +233,42 @@ def test_loaded_in_db_is_the_newest_scrape(conn, tmp_path):
     write_firecrawl(tmp_path, "A1", "https://new.fr", page())
     ingest(conn, tmp_path)
     assert fetch_firecrawl.loaded_in_db(conn)["A1"][0] == "https://new.fr"
+
+
+DNS = {"success": False, "code": "SCRAPE_DNS_RESOLUTION_ERROR", "error": "DNS resolution failed"}
+
+
+def test_a_domain_that_does_not_exist_is_saved_not_failed(tmp_path):
+    s = FakeSession(FakeResponse(body=DNS))
+    assert fetch(tmp_path, s, SITES[:1]) == {"scraped": 1, "fresh": 0, "failed": 0, "over_budget": 0}
+    assert len(s.calls) == 1  # no contact page to look for
+    assert saved(tmp_path, "A1")["pages"][0]["response"]["code"] == "SCRAPE_DNS_RESOLUTION_ERROR"
+
+
+def test_social_pages_given_as_websites_and_dead_domains(conn, tmp_path):
+    write_companies(tmp_path)
+    for pid, search, maps in [
+        # C3: Maps gives its Facebook page as the website, the knowledge panel linkedin.com.
+        ("C3", {"knowledge_graph": {"title": "Zebra Tech", "website": "http://www.linkedin.com/"}},
+         {"local_results": [{"position": 1, "title": "Zebra Tech", "website": "https://www.facebook.com/zebratech"}]}),
+        # D4: a website with tracking parameters, whose domain no longer exists.
+        ("D4", {"organic_results": []},
+         {"local_results": [{"position": 1, "title": "Quiet Co", "phone": "+44 20 0000 0000",
+                             "website": "https://quietco.co.uk/?utm_source=google&utm_medium=wix"}]}),
+    ]:
+        for endpoint, doc in (("search", search), ("maps", maps)):
+            p = tmp_path / "serpapi" / pid / f"{endpoint}.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(doc))
+    write_firecrawl(tmp_path, "D4", "https://quietco.co.uk/", DNS)
+    ingest(conn, tmp_path)
+    build(conn, DB_URL)
+    got = leads(conn)
+
+    c = got["C3"]
+    assert c["found_website"] is None and c["facebook_url"] == "https://www.facebook.com/zebratech"
+    assert c["contact_channels"] == "facebook" and c["match_confidence"] == "high"
+
+    d = got["D4"]
+    assert d["found_website"] == "https://quietco.co.uk/"
+    assert d["website_status"] == "no such domain"
