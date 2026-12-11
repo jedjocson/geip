@@ -89,9 +89,9 @@ st.dataframe(
         "phone": st.column_config.TextColumn("Phone"),
         "generic_email": st.column_config.TextColumn("Email"),
         "found_website": st.column_config.LinkColumn("Website"),
-        "website_status": st.column_config.NumberColumn(
-            "Site", format="%d", help="HTTP status of the website when it was last checked: 200 = up, "
-                                      "404/410 = gone. Empty: not checked yet."),
+        "website_status": st.column_config.TextColumn(
+            "Site", help="The website when it was last checked: up, HTTP 404 (page gone), no such domain, ... "
+                         "Empty: not checked yet."),
         "facebook_url": st.column_config.LinkColumn("Facebook", display_text="Open"),
         "instagram_url": st.column_config.LinkColumn("Instagram", display_text="Open"),
         "address": st.column_config.TextColumn("Address"),

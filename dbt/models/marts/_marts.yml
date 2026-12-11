@@ -151,7 +151,9 @@ models:
       - name: found_website
         description: The company's website, from Google.
       - name: website_status
-        description: HTTP status of the website's home page when Firecrawl last scraped it (200 = up); NULL if not scraped yet.
+        description: >
+          The website when Firecrawl last scraped it: up, HTTP <status> (e.g. HTTP 404), no such domain, or
+          another Firecrawl error code; NULL if not scraped yet.
       - name: website_scraped_at
         description: When fetch_firecrawl.py last scraped found_website; NULL if never.
       - name: phone
