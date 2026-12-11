@@ -336,3 +336,14 @@ def test_loaded_in_db_needs_both_endpoints(conn, tmp_path):
     (tmp_path / "serpapi" / "C3" / "maps.json").unlink()
     ingest(conn, tmp_path)
     assert set(fetch_serpapi.loaded_in_db(conn)) == {"A1", "B2"}
+
+
+def test_maps_failing_for_a_query_is_saved_as_empty(tmp_path):
+    write_companies(tmp_path, COMPANIES[:1])
+    failed = b'{"error": "Failed to retrieve maps results."}'
+    s = FakeSession(FakeResponse(), FakeResponse(body=failed))
+    assert fetch_serpapi.fetch(tmp_path, KEY, session=s)["searched"] == 1
+    assert (tmp_path / "serpapi" / "A1" / "maps.json").read_bytes() == failed
+    # On the web search it is still an error.
+    s = FakeSession(FakeResponse(body=failed))
+    assert fetch_serpapi.fetch(tmp_path, KEY, force=True, session=s)["failed"] == 1
