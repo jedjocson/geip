@@ -1,7 +1,7 @@
 """Keep datasources/pdl/linkedin_checks.csv in step with datasources/pdl/companies.csv.
 
-Somebody opens each company's LinkedIn page by hand (LinkedIn can't be fetched automatically) and
-records what they saw in linkedin_checks.csv. This script adds a row, with the check columns blank,
+Optional. LinkedIn can't be fetched automatically, but anyone who opens a company's LinkedIn page can
+record what they saw in linkedin_checks.csv, and the Leads page shows it next to the search results. This script adds a row, with the check columns blank,
 for every company in companies.csv that the checklist doesn't have yet. Rows already there are
 never changed, so it is safe to run at any time; fetch_pdl.py runs it after every fetch. Companies
 that dropped out of companies.csv keep their row.
@@ -16,8 +16,8 @@ Check columns (fill them in Excel, LibreOffice or Google Sheets and save as CSV)
     checked_by              your initials
     checked_at              date of the check, 2026-12-11
 
-fetch_serper.py only searches companies marked `exists`. Commas or semicolons as separators both
-work, so a spreadsheet saved with European regional settings is fine.
+Nothing depends on it: fetch_serper.py searches every company whether checked or not. A website listed
+here beats any search result. Commas or semicolons as separators both work, so a spreadsheet saved with European regional settings is fine.
 
 Usage:
     python linkedin_checks.py

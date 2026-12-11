@@ -4,8 +4,8 @@ The query reads People Data Labs' free company dataset (a Snowflake Marketplace 
 companies in the dashboard's 10 countries. The CSV has a header row (the query's column names, as
 Snowflake returns them) and one row per company; NULLs are written as empty fields. The file is replaced
 only after the whole result has been fetched and checked, so a failed run leaves the previous file
-untouched. Afterwards it adds the new companies to datasources/pdl/linkedin_checks.csv, the checklist
-for the LinkedIn check done by hand (see linkedin_checks.py).
+untouched. Afterwards it adds the new companies to datasources/pdl/linkedin_checks.csv, the optional
+checklist for anyone who looks companies up on LinkedIn by hand (see linkedin_checks.py).
 
 Connection settings come from the environment (or .env):
 

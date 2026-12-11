@@ -194,20 +194,21 @@ LinkedIn link, and which of them we found a way to contact. Nothing here runs in
 steps from the repository folder whenever you want a new or updated list (setup as in part 6, plus the
 `SNOWFLAKE_*` and `SERPER_API_KEY` lines in `.env`):
 
-1. `.venv/bin/python fetch_pdl.py` saves the companies to `datasources/pdl/companies.csv` and adds the new
-   ones to `datasources/pdl/linkedin_checks.csv`.
-2. Open `linkedin_checks.csv` in Excel (or LibreOffice, or Google Sheets), open each company's LinkedIn page,
-   and fill in `linkedin_page` (`exists`, `gone` or `wrong_company`), plus what else you see:
-   `website_on_linkedin`, `last_activity` (`2026-11`), `employees_on_linkedin`, `notes`, `checked_by`,
-   `checked_at` (`2026-12-11`). Company facts only: no names of people. Save it as CSV.
-3. `.venv/bin/python fetch_serper.py` searches Google for the companies marked `exists`: two searches (two
-   credits) per company, saved to `datasources/serper/`. Companies searched before are skipped; add
+1. `.venv/bin/python fetch_pdl.py` saves the companies to `datasources/pdl/companies.csv`.
+2. `.venv/bin/python fetch_serper.py` searches Google for every company: two searches (two credits) per
+   company, saved to `datasources/serper/`. Companies searched before are skipped; add
    `--older-than 90` to search again results older than 90 days. `--max-queries` caps the credits (default
    100).
-4. `.venv/bin/python ingest_leads.py` loads the three kinds of files into Supabase. Run it after any of the
-   steps above; unchanged files are skipped.
-5. `dbt build --project-dir dbt --profiles-dir dbt --select +mart_leads` rebuilds `marts.mart_leads` (or wait for
+3. `.venv/bin/python ingest_leads.py` loads the files into Supabase. Run it after any of the steps above;
+   unchanged files are skipped.
+4. `dbt build --project-dir dbt --profiles-dir dbt --select +mart_leads` rebuilds `marts.mart_leads` (or wait for
    Monday's refresh). The dashboard picks it up within an hour.
+
+Optional: if you look companies up on LinkedIn by hand, record it in `datasources/pdl/linkedin_checks.csv`
+(`fetch_pdl.py` keeps a row per company in it): `linkedin_page` (`exists`, `gone` or `wrong_company`),
+`website_on_linkedin`, `last_activity` (`2026-11`), `employees_on_linkedin`, `notes`, `checked_by`, `checked_at`
+(`2026-12-11`). Company facts only, no names of people. Then run `ingest_leads.py` and dbt again. A website
+listed there beats any search result; nothing else depends on it.
 
 `datasources/` is gitignored, so the lead files stay on your machine and in Supabase; keep it that way, as the
 repository is public.

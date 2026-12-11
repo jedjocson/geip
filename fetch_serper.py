@@ -1,8 +1,7 @@
-"""Search Google (through Serper.dev) for the PDL companies whose LinkedIn page was checked and exists.
+"""Search Google (through Serper.dev) for every company in the PDL list.
 
-For each company marked `exists` in datasources/pdl/linkedin_checks.csv (see linkedin_checks.py),
-two searches in the company's country (Google country `gl` and language `hl` from
-dbt/seeds/pdl_countries.csv):
+For each company in datasources/pdl/companies.csv (from fetch_pdl.py), two searches in the company's
+country (Google country `gl` and language `hl` from dbt/seeds/pdl_countries.csv):
 
     POST https://google.serper.dev/search   q = "<name>" <country>   web results: website, social pages
     POST https://google.serper.dev/places   q = <name> <country>     Google Maps: phone, address, website
@@ -82,28 +81,20 @@ def load_countries(path: Path = COUNTRIES) -> dict[str, tuple[str, str]]:
 
 
 def to_search(sources: Path, countries: dict[str, tuple[str, str]]) -> list[Company]:
-    """Companies whose LinkedIn check says the page exists. Raises FetchError."""
-    path = sources / linkedin_checks.FOLDER / linkedin_checks.FILENAME
+    """Every company in datasources/pdl/companies.csv. Raises FetchError."""
+    path = sources / linkedin_checks.FOLDER / linkedin_checks.COMPANIES
     if not path.exists():
-        raise FetchError(f"{path} does not exist: run fetch_pdl.py (or linkedin_checks.py) and check the "
-                         "companies' LinkedIn pages first")
+        raise FetchError(f"{path} does not exist: run fetch_pdl.py first")
     try:
-        rows = linkedin_checks.read_csv(path)
-        linkedin_checks.validate(rows, path)
+        rows = linkedin_checks.companies(path)
     except linkedin_checks.ChecksError as exc:
         raise FetchError(str(exc)) from None
-    out, skipped = [], {}
+    out = []
     for r in rows:
-        page = r.get("linkedin_page", "").lower() or "not checked"
-        if page != "exists":
-            skipped[page] = skipped.get(page, 0) + 1
-            continue
         country = r["country"].lower()
         if country not in countries:
-            raise FetchError(f"{r['pdl_id']}: country {r['country']!r} is not in {COUNTRIES.name}")
-        out.append(Company(r["pdl_id"], r["name"], country, *countries[country]))
-    for page, n in sorted(skipped.items()):
-        log.info("serper: skipping %d companies whose LinkedIn page is %s", n, page)
+            raise FetchError(f"{r['id']}: country {r['country']!r} is not in {COUNTRIES.name}")
+        out.append(Company(r["id"], r["name"], country, *countries[country]))
     return out
 
 

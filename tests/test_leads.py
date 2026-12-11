@@ -142,54 +142,62 @@ def no_sleep(monkeypatch):
     monkeypatch.setattr(fetch_serper.time, "sleep", lambda _: None)
 
 
-def test_fetch_searches_only_companies_whose_page_exists(tmp_path):
-    write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists", B2="gone", C3="wrong_company")  # D4 not checked
+def test_fetch_searches_every_company_without_any_linkedin_check(tmp_path):
+    write_companies(tmp_path)  # no linkedin_checks.csv at all
     s = FakeSession()
     counts = fetch_serper.fetch(tmp_path, KEY, session=s)
-    assert counts == {"searched": 1, "fresh": 0, "failed": 0, "over_budget": 0}
-    assert [(u, b) for u, b, _ in s.calls] == [
+    assert counts == {"searched": 4, "fresh": 0, "failed": 0, "over_budget": 0}
+    assert [(u, b) for u, b, _ in s.calls[:2]] == [
         ("https://google.serper.dev/search", {"q": '"777 - bar restaurant" France', "gl": "fr", "hl": "fr"}),
         ("https://google.serper.dev/places", {"q": "777 - bar restaurant France", "gl": "fr", "hl": "fr"}),
     ]
+    assert s.calls[-1][1] == {"q": "quiet co United Kingdom", "gl": "gb", "hl": "en"}
     assert s.calls[0][2]["X-API-KEY"] == KEY
     assert (tmp_path / "serper" / "A1" / "search.json").read_bytes() == b'{"organic": []}'
-    assert (tmp_path / "serper" / "A1" / "places.json").exists()
+    assert (tmp_path / "serper" / "D4" / "places.json").exists()
+
+
+def test_fetch_ignores_the_linkedin_checklist(tmp_path):
+    write_companies(tmp_path)
+    fill_checks(tmp_path, A1="gone", B2="wrong_company")
+    assert fetch_serper.fetch(tmp_path, KEY, session=FakeSession())["searched"] == 4
+
+
+def test_fetch_rejects_a_country_without_a_google_country(tmp_path):
+    write_companies(tmp_path, [COMPANIES[0][:7] + ["atlantis"]])
+    with pytest.raises(fetch_serper.FetchError, match="atlantis"):
+        fetch_serper.fetch(tmp_path, KEY, session=FakeSession())
 
 
 def test_fetch_skips_companies_already_searched_unless_old_or_forced(tmp_path):
     write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists", B2="exists")
     fetch_serper.fetch(tmp_path, KEY, session=FakeSession())
     for f in (tmp_path / "serper" / "A1").iterdir():
         os.utime(f, (0, 0))  # 1970: very old
     assert fetch_serper.fetch(tmp_path, KEY, session=FakeSession())["searched"] == 0
     assert fetch_serper.fetch(tmp_path, KEY, older_than_days=90, session=FakeSession())["searched"] == 1
-    assert fetch_serper.fetch(tmp_path, KEY, force=True, session=FakeSession())["searched"] == 2
+    assert fetch_serper.fetch(tmp_path, KEY, force=True, session=FakeSession())["searched"] == 4
 
 
 def test_fetch_respects_max_queries(tmp_path):
     write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists", B2="exists", C3="exists")
     s = FakeSession()
     counts = fetch_serper.fetch(tmp_path, KEY, max_queries=5, session=s)
-    assert counts["searched"] == 2 and counts["over_budget"] == 1
+    assert counts["searched"] == 2 and counts["over_budget"] == 2
     assert len(s.calls) == 4
 
 
 def test_failed_company_keeps_no_partial_files_and_run_goes_on(tmp_path):
     write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists", B2="exists")
     s = FakeSession(FakeResponse(), FakeResponse(400, b"bad query"))
     counts = fetch_serper.fetch(tmp_path, KEY, session=s)
-    assert counts["failed"] == 1 and counts["searched"] == 1
+    assert counts["failed"] == 1 and counts["searched"] == 3
     assert not (tmp_path / "serper" / "A1").exists()
     assert (tmp_path / "serper" / "B2" / "places.json").exists()
 
 
 def test_refused_key_stops_the_run_without_leaking_it(tmp_path):
     write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists", B2="exists")
     s = FakeSession(FakeResponse(403, b'{"message": "Unauthorized."}'))
     with pytest.raises(fetch_serper.AccountError) as exc:
         fetch_serper.fetch(tmp_path, KEY, session=s)
@@ -207,9 +215,8 @@ def test_retries_5xx_and_connection_errors_then_gives_up(tmp_path):
 
 def test_non_json_response_is_an_error(tmp_path):
     write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists")
     counts = fetch_serper.fetch(tmp_path, KEY, session=FakeSession(default=FakeResponse(body=b"<html>")))
-    assert counts["failed"] == 1
+    assert counts["failed"] == 4 and not (tmp_path / "serper").exists()
 
 
 def test_missing_key_or_checklist(tmp_path, monkeypatch):
@@ -230,7 +237,7 @@ def test_every_pdl_country_in_the_query_has_a_google_country():
 
 # A1: Maps result names the company (phone, website, address), plus a generic and a personal email.
 # B2: the first Maps result is another business (low), the web results have its Facebook page.
-# C3: the page exists but Google has nothing.  D4: never checked, never searched.
+# C3: Google has nothing, but the (optional) LinkedIn check lists a website.  D4: not checked, not searched.
 SEARCH = {
     "A1": {"organic": [
         {"position": 1, "title": "777 Bar Restaurant - Lyon", "link": "https://www.777bar-restaurant.fr/",
@@ -294,7 +301,7 @@ def test_parse_companies_rejects_duplicate_ids(tmp_path):
 
 def test_mart_leads(conn, tmp_path):
     write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists", B2="exists", C3="exists:https://zebra.de")
+    fill_checks(tmp_path, A1="exists", C3="exists:https://zebra.de")  # B2 found without a LinkedIn check
     write_serper(tmp_path)
     assert set(ingest(conn, tmp_path)) == {"loaded"}
     assert set(ingest(conn, tmp_path)) == {"skipped"}  # rerun loads nothing
@@ -317,6 +324,7 @@ def test_mart_leads(conn, tmp_path):
     assert b["phone"] == "+45 11 22 33 44"  # first Maps result, another name: shown, but low
     assert b["generic_email"] is None  # the Wikipedia snippet doesn't mention the company
     assert b["contactable"] and b["match_confidence"] == "low"
+    assert b["linkedin_status"] == "not checked" and b["linkedin_url"] == "https://linkedin.com/company/nordlys"
 
     c = got["C3"]  # Google found nothing, but LinkedIn lists a website
     assert c["found_website"] == "https://zebra.de" and c["contact_channels"] == "website"

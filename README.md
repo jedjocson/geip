@@ -163,15 +163,16 @@ contact. Run by hand, never in the weekly refresh ([SETUP.md, Leads](SETUP.md#le
 
 1. `fetch_pdl.py` runs `pdl_companies.sql` against People Data Labs' free company dataset in Snowflake: up to 10
    small (1–50 people), recently founded companies per country with a LinkedIn page and no website in PDL. It
-   saves them to `datasources/pdl/companies.csv` and adds them to `datasources/pdl/linkedin_checks.csv`.
-2. Somebody checks each company's LinkedIn page by hand (LinkedIn can't be fetched automatically) and records in
-   `linkedin_checks.csv` whether it exists, its website and how recently it posted.
-3. `fetch_serper.py` searches Google through Serper.dev (`/search` and `/places`, in the company's country and
-   language, from the `pdl_countries` seed) for the companies whose page exists, and saves each response as is
-   to `datasources/serper/<pdl_id>/`.
+   saves them to `datasources/pdl/companies.csv`.
+2. `fetch_serper.py` searches Google through Serper.dev (`/search` and `/places`, in the company's country and
+   language, from the `pdl_countries` seed) for every company, and saves each response as is to
+   `datasources/serper/<pdl_id>/`.
+3. Optional: LinkedIn can't be fetched automatically, but whoever looks a company up there by hand can record
+   it in `datasources/pdl/linkedin_checks.csv` (page exists or not, its website, latest post).
 4. `ingest_leads.py` loads all three into `raw.pdl_companies`, `raw.linkedin_checks` and `raw.serper_results`,
    one `raw.files` row per file version; the newest saved version of each file counts.
-5. dbt builds `core.company` and `marts.mart_leads`: one row per company with its LinkedIn link and check, the
+5. dbt builds `core.company` and `marts.mart_leads`: one row per company with its LinkedIn link (and check, if
+   any), the
    best phone number, generic email, website and Facebook/Instagram page found, `contactable` (at least one of
    them; LinkedIn alone doesn't count) and `match_confidence` (`high`: every detail comes from a result naming
    the company; `low`: check it first; `none`: nothing found). A website listed on LinkedIn beats any search
