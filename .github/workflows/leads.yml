@@ -1,0 +1,159 @@
+# Refresh the leads (marts.mart_leads) on demand. Never runs on its own: start it from the Actions tab
+# (Leads -> Run workflow) or with `gh workflow run leads.yml`.
+#
+#   fetch_pdl -> fetch_serpapi -> ingest_leads -> dbt -> fetch_firecrawl -> ingest_leads -> dbt
+#
+# The runner starts empty each time, so the fetchers skip what Supabase already has (--skip-loaded):
+# a rerun only spends SerpApi searches and Firecrawl credits on new companies and new websites.
+# The repository is public, and so are these logs: the fetchers log PDL ids only (--redact-logs), and
+# the lead files are never uploaded as artifacts or cached.
+#
+# Secrets (Settings -> Secrets and variables -> Actions), besides the SUPABASE_DB_* ones of the weekly
+# refresh: SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER, SNOWFLAKE_WAREHOUSE, SNOWFLAKE_PRIVATE_KEY (the .p8 file's
+# contents) or SNOWFLAKE_PASSWORD, and optionally SNOWFLAKE_PRIVATE_KEY_PASSPHRASE, SNOWFLAKE_ROLE,
+# SNOWFLAKE_DATABASE, SNOWFLAKE_SCHEMA; SERPAPI_API_KEY; FIRECRAWL_API_KEY. See SETUP.md, Leads.
+
+name: Leads
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_queries:
+        description: "Most SerpApi searches to spend (2 per company; free plan: 50 an hour, 250 a month)"
+        default: "50"
+      max_pages:
+        description: "Most Firecrawl credits to spend (up to 2 per website; free plan: 1,000 a month)"
+        default: "200"
+      older_than:
+        description: "Search and scrape again results older than this many days (blank = never)"
+        required: false
+        default: ""
+      skip_firecrawl:
+        description: "Stop after the SerpApi search (no website scraping)"
+        type: boolean
+        default: false
+
+# One leads run at a time; a second trigger waits instead of racing the first.
+concurrency:
+  group: leads
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUNBUFFERED: "1"
+  SUPABASE_DB_HOST: ${{ secrets.SUPABASE_DB_HOST }}
+  SUPABASE_DB_PORT: "5432"
+  SUPABASE_DB_USER: ${{ secrets.SUPABASE_DB_USER }}
+  SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+  SUPABASE_DB_NAME: postgres
+  DATABASE_URL: postgresql://${{ secrets.SUPABASE_DB_USER }}:${{ secrets.SUPABASE_DB_PASSWORD }}@${{ secrets.SUPABASE_DB_HOST }}:5432/postgres?sslmode=require
+
+jobs:
+  leads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90 # Firecrawl's free plan allows 10 scrapes a minute: 200 pages take about 25 minutes
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Check inputs and secrets
+        env:
+          MAX_QUERIES: ${{ inputs.max_queries }}
+          MAX_PAGES: ${{ inputs.max_pages }}
+          OLDER_THAN: ${{ inputs.older_than }}
+          SKIP_FIRECRAWL: ${{ inputs.skip_firecrawl }}
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+          SNOWFLAKE_PASSWORD: ${{ secrets.SNOWFLAKE_PASSWORD }}
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+        run: |
+          [[ "$MAX_QUERIES" =~ ^[0-9]+$ ]] || { echo "::error::max_queries must be a number, got '$MAX_QUERIES'"; exit 1; }
+          [[ "$MAX_PAGES" =~ ^[0-9]+$ ]] || { echo "::error::max_pages must be a number, got '$MAX_PAGES'"; exit 1; }
+          [[ -z "$OLDER_THAN" || "$OLDER_THAN" =~ ^[0-9]+$ ]] || { echo "::error::older_than must be a number of days, got '$OLDER_THAN'"; exit 1; }
+          missing=""
+          for v in SUPABASE_DB_HOST SUPABASE_DB_USER SUPABASE_DB_PASSWORD SNOWFLAKE_ACCOUNT SNOWFLAKE_USER \
+                   SNOWFLAKE_WAREHOUSE SERPAPI_API_KEY; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          [ -n "$SNOWFLAKE_PRIVATE_KEY$SNOWFLAKE_PASSWORD" ] || missing="$missing SNOWFLAKE_PRIVATE_KEY(or SNOWFLAKE_PASSWORD)"
+          [ "$SKIP_FIRECRAWL" = true ] || [ -n "$FIRECRAWL_API_KEY" ] || missing="$missing FIRECRAWL_API_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see SETUP.md, Leads)"
+            exit 1
+          fi
+
+      - name: Fetch companies (People Data Labs, Snowflake)
+        id: pdl
+        env:
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+          SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+          SNOWFLAKE_PASSWORD: ${{ secrets.SNOWFLAKE_PASSWORD }}
+          SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+          SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
+          SNOWFLAKE_SCHEMA: ${{ secrets.SNOWFLAKE_SCHEMA }}
+        run: |
+          if [ -n "$SNOWFLAKE_PRIVATE_KEY" ]; then
+            key="$RUNNER_TEMP/snowflake.p8"
+            (umask 077; printf '%s\n' "$SNOWFLAKE_PRIVATE_KEY" > "$key")
+            export SNOWFLAKE_PRIVATE_KEY_FILE="$key"
+          fi
+          python fetch_pdl.py
+
+      - name: Search Google (SerpApi)
+        env:
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          MAX_QUERIES: ${{ inputs.max_queries }}
+          OLDER_THAN: ${{ inputs.older_than }}
+        run: |
+          args=(--skip-loaded --redact-logs --max-queries "$MAX_QUERIES")
+          [ -z "$OLDER_THAN" ] || args+=(--older-than "$OLDER_THAN")
+          python fetch_serpapi.py "${args[@]}"
+
+      # The steps below run even if some searches or scrapes failed (or hit the plan's limit), so the ones
+      # that worked are kept; the run is still marked failed.
+      - name: Load companies and searches
+        id: load
+        if: ${{ !cancelled() && steps.pdl.outcome == 'success' }}
+        run: python ingest_leads.py
+
+      - name: dbt build (leads)
+        id: dbt
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        run: dbt build --project-dir dbt --profiles-dir dbt --select +mart_leads
+
+      - name: Scrape websites (Firecrawl)
+        id: firecrawl
+        if: ${{ !cancelled() && !inputs.skip_firecrawl && steps.dbt.outcome == 'success' }}
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          MAX_PAGES: ${{ inputs.max_pages }}
+          OLDER_THAN: ${{ inputs.older_than }}
+        run: |
+          args=(--skip-loaded --redact-logs --max-pages "$MAX_PAGES")
+          [ -z "$OLDER_THAN" ] || args+=(--older-than "$OLDER_THAN")
+          python fetch_firecrawl.py "${args[@]}"
+
+      - name: Load scrapes
+        id: load_scrapes
+        if: ${{ !cancelled() && !inputs.skip_firecrawl && steps.dbt.outcome == 'success' }}
+        run: python ingest_leads.py
+
+      - name: dbt build (leads, with websites)
+        if: ${{ !cancelled() && steps.load_scrapes.outcome == 'success' }}
+        run: dbt build --project-dir dbt --profiles-dir dbt --select +mart_leads
