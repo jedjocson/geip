@@ -57,6 +57,10 @@ ENDPOINTS = ("search", "maps")
 ENGINES = {"search": "google", "maps": "google_maps"}
 # A search Google has no results for comes back as HTTP 200 with this in `error`: a valid, empty answer.
 NO_RESULTS = "hasn't returned any results"
+# Google Maps answers some queries with this every time (seen for days on end), while the web search for
+# the same company works. Saved like an empty result, so the company isn't searched again on every run
+# (2 searches each time); --older-than tries it again later.
+MAPS_FAILED = "Failed to retrieve maps results"
 FOLDER = "serpapi"
 USER_AGENT = "geip-fetch/1.0"
 KEY_ENV = "SERPAPI_API_KEY"
@@ -186,7 +190,7 @@ def _read_capped(resp: requests.Response) -> bytes:
     return b"".join(chunks)
 
 
-def check(blob: bytes) -> dict:
+def check(blob: bytes, endpoint: str = "search") -> dict:
     try:
         doc = json.loads(blob)
     except ValueError:
@@ -194,6 +198,9 @@ def check(blob: bytes) -> dict:
     if not isinstance(doc, dict):
         raise FetchError(f"response is not a JSON object ({blob[:80]!r})")
     error = doc.get("error")
+    if endpoint == "maps" and error and MAPS_FAILED in str(error):
+        log.warning("serpapi: Google Maps has no results for this query (%s); saved as empty", MAPS_FAILED)
+        return doc
     if error and NO_RESULTS not in str(error):
         raise FetchError(f"SerpApi error: {str(error)[:200]}")
     return doc
@@ -240,7 +247,7 @@ def fetch(sources: Path = DEFAULT_SOURCES, key: str | None = None, *, force: boo
             for endpoint in ENDPOINTS:  # both or neither, so a company's two files are from the same run
                 spent += 1
                 blobs[endpoint] = download(c.query(endpoint), key, session=session)
-                check(blobs[endpoint])
+                check(blobs[endpoint], endpoint)
         except AccountError:
             log.error("serpapi: stopped after %d searches; companies already saved are kept, and the next run "
                       "carries on from there", spent)
