@@ -1,7 +1,8 @@
 """Leads: which of the People Data Labs companies can we contact?
 
 Reads marts.mart_leads: one row per company from fetch_pdl.py, its LinkedIn page, and the business
-contact details Google (SerpApi) has for it. Companies are sorted by their country's rank under the
+contact details Google (SerpApi) and its own
+website (Firecrawl) have for it. Companies are sorted by their country's rank under the
 priorities set on the main page, then newest first.
 """
 
@@ -17,7 +18,7 @@ st.set_page_config(page_title="Leads", page_icon="📇", layout="wide")
 
 COLUMNS = ["country_rank", "company_name", "country_name", "industry", "size", "founded", "linkedin_url",
            "contactable", "match_confidence", "contact_channels", "phone", "generic_email",
-           "found_website", "facebook_url", "instagram_url", "address", "maps_url", "searched_at"]
+           "found_website", "website_status", "facebook_url", "instagram_url", "address", "maps_url", "searched_at"]
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading leads…")
@@ -33,14 +34,15 @@ def load() -> pd.DataFrame | None:
 st.title("Which companies can we contact?")
 st.markdown(
     "Small companies (up to 50 people) founded in the last two years that had no website in People Data Labs, "
-    "each searched on Google for a phone number, a generic email address, a website or social pages. "
+    "each searched on Google for a phone number, a generic email address, a website or social pages, "
+    "and each website found checked for a phone number and email address. "
     "**Contactable** means at least one of those was found; a LinkedIn page alone doesn't count. Check rows marked **low** before using them: something shown there comes from a "
     "result that doesn't name the company."
 )
 
 leads = load()
 if leads is None or leads.empty:
-    st.info("No leads loaded yet. Run fetch_pdl.py, fetch_serpapi.py and ingest_leads.py (see SETUP.md).")
+    st.info("No leads loaded yet. Run fetch_pdl.py, fetch_serpapi.py, ingest_leads.py and fetch_firecrawl.py (see SETUP.md).")
     st.stop()
 
 rank = st.session_state.get("country_rank")
@@ -87,6 +89,9 @@ st.dataframe(
         "phone": st.column_config.TextColumn("Phone"),
         "generic_email": st.column_config.TextColumn("Email"),
         "found_website": st.column_config.LinkColumn("Website"),
+        "website_status": st.column_config.NumberColumn(
+            "Site", format="%d", help="HTTP status of the website when it was last checked: 200 = up, "
+                                      "404/410 = gone. Empty: not checked yet."),
         "facebook_url": st.column_config.LinkColumn("Facebook", display_text="Open"),
         "instagram_url": st.column_config.LinkColumn("Instagram", display_text="Open"),
         "address": st.column_config.TextColumn("Address"),
@@ -95,4 +100,4 @@ st.dataframe(
     },
 )
 st.caption("Sources: People Data Labs free company dataset (companies), LinkedIn links from PDL, Google via "
-           "SerpApi (contact details). Business contact points only: no names or personal addresses are collected.")
+           "SerpApi and the companies' own websites via Firecrawl (contact details). Business contact points only: no names or personal addresses are collected.")

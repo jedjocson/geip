@@ -11,7 +11,7 @@ CREATE SCHEMA IF NOT EXISTS raw;
 -- One row per distinct download. sha256 (over the parsed rows) makes reruns idempotent.
 CREATE TABLE IF NOT EXISTS raw.files (
     file_id         serial PRIMARY KEY,
-    source          text        NOT NULL,          -- wto, eurostat, pdl or serpapi
+    source          text        NOT NULL,          -- wto, eurostat, pdl, serpapi or firecrawl
     path            text        NOT NULL,
     sha256          char(64)    NOT NULL UNIQUE,
     ingested_at     timestamptz NOT NULL DEFAULT now(),
@@ -146,5 +146,15 @@ CREATE TABLE IF NOT EXISTS raw.serpapi_results (
     file_id         integer PRIMARY KEY REFERENCES raw.files(file_id) ON DELETE CASCADE,
     pdl_id          text    NOT NULL,
     endpoint        text    NOT NULL CHECK (endpoint IN ('search', 'maps')),
+    response        jsonb   NOT NULL
+);
+
+-- Every Firecrawl scrape of a lead's website (fetch_firecrawl.py): one raw.files row (source firecrawl)
+-- and one row here per datasources/firecrawl/<pdl_id>.json version. `response` is the whole file:
+-- {"website": ..., "pages": [{"page": "home" | "contact", "url": ..., "response": <Firecrawl answer>}]}.
+CREATE TABLE IF NOT EXISTS raw.firecrawl_results (
+    file_id         integer PRIMARY KEY REFERENCES raw.files(file_id) ON DELETE CASCADE,
+    pdl_id          text    NOT NULL,
+    website         text    NOT NULL,
     response        jsonb   NOT NULL
 );

@@ -26,3 +26,14 @@ case
     else '[]'::jsonb
 end
 {%- endmacro %}
+
+{#- True when an email's local part is a generic mailbox (info@, contact@, kontakt@, ...): a business
+    contact point, never a person's address. -#}
+{% macro generic_mailbox(email) -%}
+(split_part({{ email }}, '@', 1) ~ '^(info|contact|kontakt|hello|hallo|hej|hei|office|mail|post|sales|support|team|admin|bonjour|ciao|biuro|kontor|enquiries|inquiries|service|booking|reservations?)$')
+{%- endmacro %}
+
+{#- A URL's host, lowercased, without www.: https://www.Example.fr/x -> example.fr -#}
+{% macro url_host(url) -%}
+lower(substring({{ url }} from '^(?:[a-zA-Z]+://)?(?:www\.)?([^/:?#]+)'))
+{%- endmacro %}

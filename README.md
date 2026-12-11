@@ -152,11 +152,11 @@ readiness, English speakers, freshness), market size against momentum, ranked ba
 country highlighted. Filters for countries and period sit above the charts; units and frequencies are in the
 captions. It reads `marts.*` in Supabase as `dashboard_reader`, a login that can only `SELECT` from `marts`
 (`migrations/003_dashboard_reader.sql`), and is published, privately, on Streamlit Community Cloud. A second
-page, `dashboard/pages/leads.py`, lists the leads (see [Leads](#leads-people-data-labs-linkedin-serpapi)),
+page, `dashboard/pages/leads.py`, lists the leads (see [Leads](#leads-people-data-labs-linkedin-serpapi-firecrawl)),
 sorted by their country's rank under the main page's priorities. Setup:
 [SETUP.md, part 5](SETUP.md#5-dashboard-streamlit).
 
-## Leads (People Data Labs, LinkedIn, SerpApi)
+## Leads (People Data Labs, LinkedIn, SerpApi, Firecrawl)
 
 Once the dashboard says which countries to target, the **Leads** page says which companies there we can
 contact. Run by hand, never in the weekly refresh ([SETUP.md, Leads](SETUP.md#leads-by-hand-optional)):
@@ -173,6 +173,11 @@ contact. Run by hand, never in the weekly refresh ([SETUP.md, Leads](SETUP.md#le
    best phone number, generic email, website and Facebook/Instagram page found, `contactable` (at least one of
    them; LinkedIn alone doesn't count) and `match_confidence` (`high`: every detail comes from a result naming
    the company; `low`: check it first; `none`: nothing found).
+5. `fetch_firecrawl.py` scrapes each website found in step 4 through Firecrawl: the home page and one contact
+   page linked from it (contact, kontakt, impressum, ...), saved to `datasources/firecrawl/<pdl_id>.json`. Then
+   `ingest_leads.py` (into `raw.firecrawl_results`) and dbt again: phone numbers (`tel:` links, numbers after
+   "Tel", "Telefon", ...), generic mailboxes and Facebook/Instagram links from the site join the candidates,
+   counting as naming the company when the website does, and `website_status` shows whether the site is up.
 
 Only business contact points are kept: generic mailboxes such as info@ or kontakt@, company phone numbers and
 pages, never people's names or personal addresses. The lead files are gitignored (the repository is public),

@@ -130,7 +130,7 @@ models:
     description: >
       One row per People Data Labs company (small, recently founded, no website in PDL) in the dashboard's
       countries: its LinkedIn page, and the business contact details Google
-      (SerpApi) has for it. Business contact points only: generic mailboxes, company phone numbers and
+      (SerpApi) and its own website (Firecrawl) have for it. Business contact points only: generic mailboxes, company phone numbers and
       pages, no people.
     columns:
       - name: pdl_id
@@ -150,10 +150,14 @@ models:
         description: When fetch_serpapi.py last searched the company; NULL if never.
       - name: found_website
         description: The company's website, from Google.
+      - name: website_status
+        description: HTTP status of the website's home page when Firecrawl last scraped it (200 = up); NULL if not scraped yet.
+      - name: website_scraped_at
+        description: When fetch_firecrawl.py last scraped found_website; NULL if never.
       - name: phone
-        description: Phone number of the company's Google Maps listing.
+        description: Phone number of the company's Google Maps listing, or from its website.
       - name: generic_email
-        description: A generic mailbox (info@, contact@, ...) seen in Google results.
+        description: A generic mailbox (info@, contact@, ...) from the company's website or Google results.
       - name: address
         description: Address of the company's Google Maps listing.
       - name: maps_url

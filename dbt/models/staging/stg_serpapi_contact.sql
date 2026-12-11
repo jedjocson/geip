@@ -95,7 +95,7 @@ candidates as (
     select pdl_id, 'email', email, true, 70 + position
     from emails
     where matched
-      and split_part(email, '@', 1) ~ '^(info|contact|kontakt|hello|hallo|hej|hei|office|mail|post|sales|support|team|admin|bonjour|ciao|biuro|kontor|enquiries|inquiries|service|booking|reservations?)$'
+      and {{ generic_mailbox('email') }}
 )
 
 select distinct pdl_id, channel, value, matched, priority
