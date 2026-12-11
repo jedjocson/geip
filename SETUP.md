@@ -192,7 +192,7 @@ and waits about half a minute.
 The **Leads** page (`dashboard/pages/leads.py`) lists the companies from People Data Labs, each with its
 LinkedIn link, and which of them we found a way to contact. Nothing here runs in the weekly refresh; run these
 steps from the repository folder whenever you want a new or updated list (setup as in part 6, plus the
-`SNOWFLAKE_*` and `SERPAPI_API_KEY` lines in `.env`):
+`SNOWFLAKE_*`, `SERPAPI_API_KEY` and `FIRECRAWL_API_KEY` lines in `.env`):
 
 1. `.venv/bin/python fetch_pdl.py` saves the companies to `datasources/pdl/companies.csv`.
 2. `.venv/bin/python fetch_serpapi.py` searches Google through SerpApi for every company: two searches per
@@ -204,6 +204,11 @@ steps from the repository folder whenever you want a new or updated list (setup 
    unchanged files are skipped.
 4. `dbt build --project-dir dbt --profiles-dir dbt --select +mart_leads` rebuilds `marts.mart_leads` (or wait for
    Monday's refresh). The dashboard picks it up within an hour.
+5. `.venv/bin/python fetch_firecrawl.py` scrapes the websites step 4 found (`marts.mart_leads.found_website`,
+   read through `DATABASE_URL`) through Firecrawl: the home page and one contact page each, one credit per page,
+   saved to `datasources/firecrawl/`. Sites already scraped for the same website are skipped; if a run stops
+   at the credit limit (the free plan has 1,000 a month), run it again later. `--older-than 90` scrapes again
+   files older than 90 days; `--max-pages` caps the credits per run (default 200). Then repeat steps 3 and 4.
 
 `datasources/` is gitignored, so the lead files stay on your machine and in Supabase; keep it that way, as the
 repository is public.

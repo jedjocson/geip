@@ -1,12 +1,35 @@
--- One row per PDL company: its LinkedIn link and check, and the business contact details found for it.
--- Per channel the best candidate from stg_serpapi_contact wins: one that names the company first, then
--- the lowest priority.
+-- One row per PDL company: its LinkedIn link, and the business contact details found for it on Google
+-- (SerpApi) and on its own website (Firecrawl).
+-- Per channel the best candidate wins: one that names the company first, then the lowest priority.
+-- Details from the website count as naming the company when the website does, and are used only while
+-- it is still the website shown (a newer search may have found another one).
 --   match_confidence  high   every contact detail shown comes from a result that names the company
 --                     low    at least one doesn't: check it before using it
 --                     none   nothing found (or not searched yet)
 --   contactable       at least one of phone, email, website, facebook, instagram. LinkedIn alone is not enough.
-with candidates as (
+with serpapi as (
     select pdl_id, channel, value, matched, priority from {{ ref('stg_serpapi_contact') }}
+),
+
+website as (
+    select distinct on (pdl_id) pdl_id, value as website, matched
+    from serpapi
+    where channel = 'website'
+    order by pdl_id, matched desc, priority, value
+),
+
+scraped as (
+    select f.pdl_id, f.home_status, f.scraped_at
+    from {{ ref('stg_firecrawl_result') }} f
+    join website w on w.pdl_id = f.pdl_id and f.website = w.website
+),
+
+candidates as (
+    select pdl_id, channel, value, matched, priority from serpapi
+    union all
+    select f.pdl_id, f.channel, f.value, w.matched, f.priority
+    from {{ ref('stg_firecrawl_contact') }} f
+    join website w on w.pdl_id = f.pdl_id and f.website = w.website
 ),
 
 best as (
@@ -61,6 +84,8 @@ select
     c.linkedin_url,
     c.searched_at,
     x.found_website,
+    s.home_status as website_status,
+    s.scraped_at as website_scraped_at,
     x.phone,
     x.generic_email,
     x.facebook_url,
@@ -78,3 +103,4 @@ from {{ ref('company') }} c
 left join {{ ref('country') }} k using (country_code)
 left join contacts x using (pdl_id)
 left join place p using (pdl_id)
+left join scraped s using (pdl_id)

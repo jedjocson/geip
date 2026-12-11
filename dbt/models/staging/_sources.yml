@@ -16,10 +16,12 @@ sources:
               - accepted_values: {arguments: {values: [pending, loaded, failed]}}
           - name: source
             data_tests:
-              - accepted_values: {arguments: {values: [wto, eurostat, pdl, serpapi]}}
+              - accepted_values: {arguments: {values: [wto, eurostat, pdl, serpapi, firecrawl]}}
       - name: wto_observations
       - name: eurostat_observations
       - name: pdl_companies
         description: Every row of datasources/pdl/companies.csv (People Data Labs, fetch_pdl.py), per file version.
       - name: serpapi_results
         description: Every SerpApi response (fetch_serpapi.py), unchanged, one per file version.
+      - name: firecrawl_results
+        description: Every Firecrawl scrape of a lead's website (fetch_firecrawl.py), home and contact page together, one per file version.

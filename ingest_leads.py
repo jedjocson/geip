@@ -2,13 +2,14 @@
 
     datasources/pdl/companies.csv                 -> raw.pdl_companies    (source pdl, from fetch_pdl.py)
     datasources/serpapi/<pdl_id>/<endpoint>.json  -> raw.serpapi_results  (source serpapi, from fetch_serpapi.py)
+    datasources/firecrawl/<pdl_id>.json           -> raw.firecrawl_results (source firecrawl, from fetch_firecrawl.py)
 
 Every file is one raw.files row. A file counts as a new version when its content or its modification
 time changed since it was last loaded; the newest version (latest modified_at) is the current one, so
 restoring an older companies.csv makes it current again. Running it twice loads nothing the second time. Matching companies with their SerpApi results, and the contact details, are built by dbt
 (marts.mart_leads).
 
-Run it after fetch_pdl.py and after fetch_serpapi.py. It doesn't
+Run it after fetch_pdl.py, fetch_serpapi.py and fetch_firecrawl.py. It doesn't
 fetch anything itself. Missing files are skipped.
 
 Usage:
@@ -30,6 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import fetch_firecrawl
 import fetch_pdl
 import fetch_serpapi
 import ingest_wto
@@ -101,6 +103,22 @@ def parse_serpapi(path: Path) -> Parsed:
                   *_version("serpapi", path, content))
 
 
+
+def parse_firecrawl(path: Path) -> Parsed:
+    from psycopg.types.json import Jsonb
+
+    content = path.read_bytes()
+    try:
+        doc = json.loads(content)
+    except ValueError:
+        raise ValueError(f"{path}: not JSON") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("website"), str) or not isinstance(doc.get("pages"), list):
+        raise ValueError(f"{path}: not a fetch_firecrawl.py file (needs website and pages)")
+    row = (path.stem, doc["website"], Jsonb(doc))
+    return Parsed("firecrawl", path, "raw.firecrawl_results", ["pdl_id", "website", "response"], [row],
+                  *_version("firecrawl", path, content))
+
+
 def discover(sources: Path) -> list[Parsed]:
     """Parse every lead file present. Raises ValueError on the first bad one."""
     found = []
@@ -109,6 +127,8 @@ def discover(sources: Path) -> list[Parsed]:
         found.append(parse_companies(companies))
     for path in sorted((sources / fetch_serpapi.FOLDER).glob("*/*.json")):
         found.append(parse_serpapi(path))
+    for path in sorted((sources / fetch_firecrawl.FOLDER).glob("*.json")):
+        found.append(parse_firecrawl(path))
     return found
 
 
