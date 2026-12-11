@@ -1,6 +1,6 @@
-"""Tests for the lead pipeline: linkedin_checks.py, fetch_serper.py, ingest_leads.py and marts.mart_leads.
+"""Tests for the lead pipeline: linkedin_checks.py, fetch_serpapi.py, ingest_leads.py and marts.mart_leads.
 
-No network: the Serper session is faked. Database tests use the `conn` fixture from conftest.py and
+No network: the SerpApi session is faked. Database tests use the `conn` fixture from conftest.py and
 run only when TEST_DATABASE_URL points at a disposable database.
 """
 
@@ -15,13 +15,13 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fetch_pdl  # noqa: E402
-import fetch_serper  # noqa: E402
+import fetch_serpapi  # noqa: E402
 import ingest_leads  # noqa: E402
 import linkedin_checks  # noqa: E402
 from conftest import DB_URL  # noqa: E402
 from dbt_runner import build  # noqa: E402
 
-KEY = "serper-secret-123"
+KEY = "serpapi-secret-123"
 HEADER = ["ID", "NAME", "WEBSITE", "LINKEDIN_URL", "INDUSTRY", "SIZE", "FOUNDED", "COUNTRY"]
 COMPANIES = [
     ["A1", "777 - bar restaurant", "", "linkedin.com/company/777-bar", "restaurants", "1-10", "2024", "france"],
@@ -107,11 +107,11 @@ def test_fetch_pdl_main_updates_the_checklist(tmp_path, monkeypatch):
     assert (tmp_path / "pdl" / "linkedin_checks.csv").exists()
 
 
-# --------------------------------------------------------------------------- fetch_serper
+# --------------------------------------------------------------------------- fetch_serpapi
 
 
 class FakeResponse:
-    def __init__(self, status=200, body=b'{"organic": []}'):
+    def __init__(self, status=200, body=b'{"organic_results": []}'):
         self.status_code, self.reason, self._body = status, "X", body
         self.text = body.decode(errors="replace")
 
@@ -129,8 +129,8 @@ class FakeSession:
     def __init__(self, *responses, default=None):
         self.responses, self.calls, self.default = list(responses), [], default
 
-    def post(self, url, json=None, headers=None, **_):
-        self.calls.append((url, json, headers))
+    def get(self, url, params=None, headers=None, **_):
+        self.calls.append((url, params, headers))
         r = self.responses.pop(0) if self.responses else (self.default or FakeResponse())
         if isinstance(r, Exception):
             raise r
@@ -139,50 +139,52 @@ class FakeSession:
 
 @pytest.fixture(autouse=True)
 def no_sleep(monkeypatch):
-    monkeypatch.setattr(fetch_serper.time, "sleep", lambda _: None)
+    monkeypatch.setattr(fetch_serpapi.time, "sleep", lambda _: None)
 
 
 def test_fetch_searches_every_company_without_any_linkedin_check(tmp_path):
     write_companies(tmp_path)  # no linkedin_checks.csv at all
     s = FakeSession()
-    counts = fetch_serper.fetch(tmp_path, KEY, session=s)
+    counts = fetch_serpapi.fetch(tmp_path, KEY, session=s)
     assert counts == {"searched": 4, "fresh": 0, "failed": 0, "over_budget": 0}
-    assert [(u, b) for u, b, _ in s.calls[:2]] == [
-        ("https://google.serper.dev/search", {"q": '"777 - bar restaurant" France', "gl": "fr", "hl": "fr"}),
-        ("https://google.serper.dev/places", {"q": "777 - bar restaurant France", "gl": "fr", "hl": "fr"}),
+    auth = {"api_key": KEY, "output": "json"}
+    assert [(u, p) for u, p, _ in s.calls[:2]] == [
+        ("https://serpapi.com/search",
+         {"engine": "google", "q": '"777 - bar restaurant" France', "gl": "fr", "hl": "fr", **auth}),
+        ("https://serpapi.com/search",
+         {"engine": "google_maps", "type": "search", "q": "777 - bar restaurant France", "hl": "fr", **auth}),
     ]
-    assert s.calls[-1][1] == {"q": "quiet co United Kingdom", "gl": "gb", "hl": "en"}
-    assert s.calls[0][2]["X-API-KEY"] == KEY
-    assert (tmp_path / "serper" / "A1" / "search.json").read_bytes() == b'{"organic": []}'
-    assert (tmp_path / "serper" / "D4" / "places.json").exists()
+    assert s.calls[-2][1]["gl"] == "uk"  # D4, United Kingdom: SerpApi's code is uk, not gb
+    assert (tmp_path / "serpapi" / "A1" / "search.json").read_bytes() == b'{"organic_results": []}'
+    assert (tmp_path / "serpapi" / "D4" / "maps.json").exists()
 
 
 def test_fetch_ignores_the_linkedin_checklist(tmp_path):
     write_companies(tmp_path)
     fill_checks(tmp_path, A1="gone", B2="wrong_company")
-    assert fetch_serper.fetch(tmp_path, KEY, session=FakeSession())["searched"] == 4
+    assert fetch_serpapi.fetch(tmp_path, KEY, session=FakeSession())["searched"] == 4
 
 
 def test_fetch_rejects_a_country_without_a_google_country(tmp_path):
     write_companies(tmp_path, [COMPANIES[0][:7] + ["atlantis"]])
-    with pytest.raises(fetch_serper.FetchError, match="atlantis"):
-        fetch_serper.fetch(tmp_path, KEY, session=FakeSession())
+    with pytest.raises(fetch_serpapi.FetchError, match="atlantis"):
+        fetch_serpapi.fetch(tmp_path, KEY, session=FakeSession())
 
 
 def test_fetch_skips_companies_already_searched_unless_old_or_forced(tmp_path):
     write_companies(tmp_path)
-    fetch_serper.fetch(tmp_path, KEY, session=FakeSession())
-    for f in (tmp_path / "serper" / "A1").iterdir():
+    fetch_serpapi.fetch(tmp_path, KEY, session=FakeSession())
+    for f in (tmp_path / "serpapi" / "A1").iterdir():
         os.utime(f, (0, 0))  # 1970: very old
-    assert fetch_serper.fetch(tmp_path, KEY, session=FakeSession())["searched"] == 0
-    assert fetch_serper.fetch(tmp_path, KEY, older_than_days=90, session=FakeSession())["searched"] == 1
-    assert fetch_serper.fetch(tmp_path, KEY, force=True, session=FakeSession())["searched"] == 4
+    assert fetch_serpapi.fetch(tmp_path, KEY, session=FakeSession())["searched"] == 0
+    assert fetch_serpapi.fetch(tmp_path, KEY, older_than_days=90, session=FakeSession())["searched"] == 1
+    assert fetch_serpapi.fetch(tmp_path, KEY, force=True, session=FakeSession())["searched"] == 4
 
 
 def test_fetch_respects_max_queries(tmp_path):
     write_companies(tmp_path)
     s = FakeSession()
-    counts = fetch_serper.fetch(tmp_path, KEY, max_queries=5, session=s)
+    counts = fetch_serpapi.fetch(tmp_path, KEY, max_queries=5, session=s)
     assert counts["searched"] == 2 and counts["over_budget"] == 2
     assert len(s.calls) == 4
 
@@ -190,45 +192,74 @@ def test_fetch_respects_max_queries(tmp_path):
 def test_failed_company_keeps_no_partial_files_and_run_goes_on(tmp_path):
     write_companies(tmp_path)
     s = FakeSession(FakeResponse(), FakeResponse(400, b"bad query"))
-    counts = fetch_serper.fetch(tmp_path, KEY, session=s)
+    counts = fetch_serpapi.fetch(tmp_path, KEY, session=s)
     assert counts["failed"] == 1 and counts["searched"] == 3
-    assert not (tmp_path / "serper" / "A1").exists()
-    assert (tmp_path / "serper" / "B2" / "places.json").exists()
+    assert not (tmp_path / "serpapi" / "A1").exists()
+    assert (tmp_path / "serpapi" / "B2" / "maps.json").exists()
 
 
 def test_refused_key_stops_the_run_without_leaking_it(tmp_path):
     write_companies(tmp_path)
     s = FakeSession(FakeResponse(403, b'{"message": "Unauthorized."}'))
-    with pytest.raises(fetch_serper.AccountError) as exc:
-        fetch_serper.fetch(tmp_path, KEY, session=s)
+    with pytest.raises(fetch_serpapi.AccountError) as exc:
+        fetch_serpapi.fetch(tmp_path, KEY, session=s)
     assert KEY not in str(exc.value)
     assert len(s.calls) == 1
 
 
+def test_hourly_limit_stops_the_run_and_the_next_run_carries_on(tmp_path):
+    write_companies(tmp_path)
+    body = f'{{"error": "Your account has run out of searches. api_key={KEY}"}}'.encode()
+    s = FakeSession(FakeResponse(), FakeResponse(), FakeResponse(429, body))
+    with pytest.raises(fetch_serpapi.AccountError) as exc:
+        fetch_serpapi.fetch(tmp_path, KEY, session=s)
+    assert KEY not in str(exc.value) and len(s.calls) == 3  # no retries against a limit
+    assert fetch_serpapi.fetch(tmp_path, KEY, session=FakeSession()) == {
+        "searched": 3, "fresh": 1, "failed": 0, "over_budget": 0}
+
+
+def test_no_results_is_saved_but_other_serpapi_errors_fail(tmp_path):
+    write_companies(tmp_path, COMPANIES[:2])
+    empty = b'{"error": "Google hasn\'t returned any results for this query."}'
+    s = FakeSession(FakeResponse(body=empty), FakeResponse(body=empty),
+                    FakeResponse(body=b'{"error": "Unsupported `hl` parameter."}'))
+    counts = fetch_serpapi.fetch(tmp_path, KEY, session=s)
+    assert counts["searched"] == 1 and counts["failed"] == 1
+    assert (tmp_path / "serpapi" / "A1" / "maps.json").read_bytes() == empty
+
+
+def test_key_echoed_in_a_response_is_not_saved(tmp_path):
+    write_companies(tmp_path, COMPANIES[:1])
+    echo = json.dumps({"search_parameters": {"api_key": KEY}, "organic_results": []}).encode()
+    fetch_serpapi.fetch(tmp_path, KEY, session=FakeSession(default=FakeResponse(body=echo)))
+    saved = (tmp_path / "serpapi" / "A1" / "search.json").read_text()
+    assert KEY not in saved and json.loads(saved)["search_parameters"]["api_key"] == "<api_key>"
+
+
 def test_retries_5xx_and_connection_errors_then_gives_up(tmp_path):
-    s = FakeSession(FakeResponse(503), requests.ConnectionError(f"x-api-key {KEY}"), FakeResponse(429),
-                    FakeResponse(502))
-    with pytest.raises(fetch_serper.FetchError) as exc:
-        fetch_serper.download("search", {"q": "x"}, KEY, session=s)
+    s = FakeSession(FakeResponse(503), requests.ConnectionError(f"https://serpapi.com/search?api_key={KEY}"),
+                    FakeResponse(500), FakeResponse(502))
+    with pytest.raises(fetch_serpapi.FetchError) as exc:
+        fetch_serpapi.download({"q": "x"}, KEY, session=s)
     assert len(s.calls) == 4 and KEY not in str(exc.value)
 
 
 def test_non_json_response_is_an_error(tmp_path):
     write_companies(tmp_path)
-    counts = fetch_serper.fetch(tmp_path, KEY, session=FakeSession(default=FakeResponse(body=b"<html>")))
-    assert counts["failed"] == 4 and not (tmp_path / "serper").exists()
+    counts = fetch_serpapi.fetch(tmp_path, KEY, session=FakeSession(default=FakeResponse(body=b"<html>")))
+    assert counts["failed"] == 4 and not (tmp_path / "serpapi").exists()
 
 
 def test_missing_key_or_checklist(tmp_path, monkeypatch):
-    monkeypatch.delenv(fetch_serper.KEY_ENV, raising=False)
-    with pytest.raises(fetch_serper.FetchError, match="SERPER_API_KEY"):
-        fetch_serper.fetch(tmp_path)
-    with pytest.raises(fetch_serper.FetchError, match="does not exist"):
-        fetch_serper.fetch(tmp_path, KEY)
+    monkeypatch.delenv(fetch_serpapi.KEY_ENV, raising=False)
+    with pytest.raises(fetch_serpapi.FetchError, match="SERPAPI_API_KEY"):
+        fetch_serpapi.fetch(tmp_path)
+    with pytest.raises(fetch_serpapi.FetchError, match="does not exist"):
+        fetch_serpapi.fetch(tmp_path, KEY)
 
 
 def test_every_pdl_country_in_the_query_has_a_google_country():
-    countries = fetch_serper.load_countries()
+    countries = fetch_serpapi.load_countries()
     assert len(countries) == 10
     assert all(len(gl) == 2 and len(hl) == 2 for gl, hl in countries.values())
 
@@ -239,37 +270,37 @@ def test_every_pdl_country_in_the_query_has_a_google_country():
 # B2: the first Maps result is another business (low), the web results have its Facebook page.
 # C3: Google has nothing, but the (optional) LinkedIn check lists a website.  D4: not checked, not searched.
 SEARCH = {
-    "A1": {"organic": [
+    "A1": {"organic_results": [
         {"position": 1, "title": "777 Bar Restaurant - Lyon", "link": "https://www.777bar-restaurant.fr/",
          "snippet": "Réservez: info@777bar-restaurant.fr ou jean.dupont@gmail.com"},
         {"position": 2, "title": "777 - Bar Restaurant | LinkedIn", "link": "https://fr.linkedin.com/company/777-bar",
          "snippet": "..."},
     ]},
-    "B2": {"organic": [
+    "B2": {"organic_results": [
         {"position": 1, "title": "Nordlys Consulting | Facebook", "link": "https://www.facebook.com/nordlyscons",
          "snippet": "Rådgivning i København"},
         {"position": 2, "title": "Nordlys - Wikipedia", "link": "https://da.wikipedia.org/wiki/Nordlys",
          "snippet": "Nordlys er et lysfænomen. kontakt@wiki.org"},
     ]},
-    "C3": {"organic": []},
+    "C3": {"organic_results": []},
 }
-PLACES = {
-    "A1": {"places": [
-        {"position": 1, "title": "777 Bar Restaurant", "address": "1 Rue X, Lyon", "phoneNumber": "+33 4 00 00 00",
-         "website": "https://www.777bar-restaurant.fr/", "cid": "123456"},
+MAPS = {
+    # Google Maps went straight to one place: place_results instead of local_results.
+    "A1": {"place_results": {"title": "777 Bar Restaurant", "address": "1 Rue X, Lyon", "phone": "+33 4 00 00 00",
+                             "website": "https://www.777bar-restaurant.fr/", "data_cid": "123456"}},
+    "B2": {"local_results": [
+        {"position": 1, "title": "Café Hygge", "address": "Vej 2, København", "phone": "+45 11 22 33 44",
+         "data_cid": "999"},
+        {"position": 2, "title": "Bager Jensen", "phone": "+45 99 99 99 99"},
     ]},
-    "B2": {"places": [
-        {"position": 1, "title": "Café Hygge", "address": "Vej 2, København", "phoneNumber": "+45 11 22 33 44",
-         "cid": "999"},
-    ]},
-    "C3": {"places": []},
+    "C3": {"error": "Google hasn't returned any results for this query."},
 }
 
 
-def write_serper(sources: Path) -> None:
+def write_serpapi(sources: Path) -> None:
     for pid in SEARCH:
-        for endpoint, docs in (("search", SEARCH), ("places", PLACES)):
-            p = sources / "serper" / pid / f"{endpoint}.json"
+        for endpoint, docs in (("search", SEARCH), ("maps", MAPS)):
+            p = sources / "serpapi" / pid / f"{endpoint}.json"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(docs[pid]))
 
@@ -287,9 +318,9 @@ def leads(conn) -> dict[str, dict]:
 def test_discover_parses_every_lead_file(tmp_path):
     write_companies(tmp_path)
     fill_checks(tmp_path, A1="exists")
-    write_serper(tmp_path)
+    write_serpapi(tmp_path)
     files = ingest_leads.discover(tmp_path)
-    assert [f.source for f in files] == ["pdl", "linkedin_checks"] + ["serper"] * 6
+    assert [f.source for f in files] == ["pdl", "linkedin_checks"] + ["serpapi"] * 6
     assert files[0].rows[0][:2] == ("A1", "777 - bar restaurant")
 
 
@@ -302,7 +333,7 @@ def test_parse_companies_rejects_duplicate_ids(tmp_path):
 def test_mart_leads(conn, tmp_path):
     write_companies(tmp_path)
     fill_checks(tmp_path, A1="exists", C3="exists:https://zebra.de")  # B2 found without a LinkedIn check
-    write_serper(tmp_path)
+    write_serpapi(tmp_path)
     assert set(ingest(conn, tmp_path)) == {"loaded"}
     assert set(ingest(conn, tmp_path)) == {"skipped"}  # rerun loads nothing
     build(conn, DB_URL)

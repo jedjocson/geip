@@ -1,5 +1,5 @@
 -- One row per company in the newest PDL list, with the LinkedIn check done by hand (NULLs until
--- someone checks it) and when Serper last searched it.
+-- someone checks it) and when SerpApi last searched it.
 select
     c.pdl_id,
     c.company_name,
@@ -21,5 +21,5 @@ select
 from {{ ref('stg_pdl_company') }} c
 left join {{ ref('stg_linkedin_check') }} l using (pdl_id)
 left join (
-    select pdl_id, max(fetched_at) as searched_at from {{ ref('stg_serper_result') }} group by pdl_id
+    select pdl_id, max(fetched_at) as searched_at from {{ ref('stg_serpapi_result') }} group by pdl_id
 ) s using (pdl_id)

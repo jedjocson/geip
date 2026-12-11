@@ -1,26 +1,29 @@
-"""Search Google (through Serper.dev) for every company in the PDL list.
+"""Search Google (through SerpApi) for every company in the PDL list.
 
-For each company in datasources/pdl/companies.csv (from fetch_pdl.py), two searches in the company's
-country (Google country `gl` and language `hl` from dbt/seeds/pdl_countries.csv):
+For each company in datasources/pdl/companies.csv (from fetch_pdl.py), two searches, in the company's
+language (`hl`) and, for the web search, its Google country (`gl`), both from dbt/seeds/pdl_countries.csv:
 
-    POST https://google.serper.dev/search   q = "<name>" <country>   web results: website, social pages
-    POST https://google.serper.dev/places   q = <name> <country>     Google Maps: phone, address, website
+    search   engine=google        q = "<name>" <country>   web results: website, social pages, emails
+    maps     engine=google_maps   q = <name> <country>     Google Maps: phone, address, website
 
-Each response is saved unchanged to datasources/serper/<pdl_id>/search.json and places.json, after
-it has been downloaded in full and parsed as JSON. Each search costs one Serper credit.
+as GET https://serpapi.com/search. Each response is saved to datasources/serpapi/<pdl_id>/search.json
+and maps.json, after it has been downloaded in full and parsed as JSON. Each search costs one SerpApi
+search (a repeat of the same search within an hour is served from SerpApi's cache, free).
 
 A company that already has both files is skipped, so a rerun only searches what is missing; pass
 --older-than 90 to search again companies whose files are more than 90 days old, or --force for all.
---max-queries caps the credits one run can spend (default 100). The run carries on past a company
-whose search failed and exits 1 at the end if any did; a refused key or an empty account stops the run.
+--max-queries caps the searches one run can spend (default 50, the free plan's hourly limit). The run
+carries on past a company whose search failed and exits 1 at the end if any did. A refused key, or
+SerpApi's hourly or monthly limit, stops the run; run it again later and it picks up where it stopped.
 
-The API key is read from SERPER_API_KEY (environment or .env) and sent in the X-API-KEY header;
-it never appears in log or error messages.
+The API key is read from SERPAPI_API_KEY (environment or .env) and sent as the api_key query
+parameter. It never appears in log or error messages, and is blanked out of a saved response if
+SerpApi ever echoes it.
 
 Usage:
-    python fetch_serper.py
-    python fetch_serper.py --older-than 90
-    python fetch_serper.py --only <pdl_id>
+    python fetch_serpapi.py
+    python fetch_serpapi.py --older-than 90
+    python fetch_serpapi.py --only <pdl_id>
 """
 
 from __future__ import annotations
@@ -42,15 +45,18 @@ import linkedin_checks
 ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCES = ROOT / "datasources"
 COUNTRIES = ROOT / "dbt" / "seeds" / "pdl_countries.csv"
-BASE_URL = "https://google.serper.dev"
-ENDPOINTS = ("search", "places")
-FOLDER = "serper"
+URL = "https://serpapi.com/search"
+ENDPOINTS = ("search", "maps")
+ENGINES = {"search": "google", "maps": "google_maps"}
+# A search Google has no results for comes back as HTTP 200 with this in `error`: a valid, empty answer.
+NO_RESULTS = "hasn't returned any results"
+FOLDER = "serpapi"
 USER_AGENT = "geip-fetch/1.0"
-KEY_ENV = "SERPER_API_KEY"
+KEY_ENV = "SERPAPI_API_KEY"
 MAX_BYTES = 5 * 1024 * 1024
-DEFAULT_MAX_QUERIES = 100
+DEFAULT_MAX_QUERIES = 50  # the free plan allows 50 searches an hour
 
-log = logging.getLogger("fetch_serper")
+log = logging.getLogger("fetch_serpapi")
 
 
 class FetchError(Exception):
@@ -58,7 +64,7 @@ class FetchError(Exception):
 
 
 class AccountError(FetchError):
-    """Serper refused the key (bad key, no credits left): every other search would fail too."""
+    """SerpApi refused the key, or the hourly or monthly limit is reached: every other search would fail too."""
 
 
 @dataclass(frozen=True)
@@ -70,9 +76,11 @@ class Company:
     hl: str
 
     def query(self, endpoint: str) -> dict:
+        """SerpApi parameters, without the key. Google Maps ignores gl: the country is in q instead."""
         country = self.country.title()
-        q = f'"{self.name}" {country}' if endpoint == "search" else f"{self.name} {country}"
-        return {"q": q, "gl": self.gl, "hl": self.hl}
+        if endpoint == "search":
+            return {"engine": "google", "q": f'"{self.name}" {country}', "gl": self.gl, "hl": self.hl}
+        return {"engine": "google_maps", "type": "search", "q": f"{self.name} {country}", "hl": self.hl}
 
 
 def load_countries(path: Path = COUNTRIES) -> dict[str, tuple[str, str]]:
@@ -108,31 +116,38 @@ def is_fresh(folder: Path, older_than_days: float | None, now: float) -> bool:
     return all(now - f.stat().st_mtime < older_than_days * 86400 for f in files)
 
 
-def download(endpoint: str, body: dict, key: str, attempts: int = 4, timeout: float = 30,
+def _scrub(text: str, key: str) -> str:
+    return text.replace(key, "<api_key>") if key else text
+
+
+def download(params: dict, key: str, attempts: int = 4, timeout: float = 60,
              session: requests.Session | None = None) -> bytes:
-    """POST one search, retrying connection errors, timeouts and 429/5xx with backoff."""
+    """GET one search, retrying connection errors, timeouts and 5xx with backoff.
+
+    Errors are raised without the request URL, which carries the key.
+    """
     session = session or requests.Session()
-    url = f"{BASE_URL}/{endpoint}"
-    headers = {"X-API-KEY": key, "Content-Type": "application/json", "User-Agent": USER_AGENT}
+    query = {**params, "api_key": key, "output": "json"}
     for attempt in range(1, attempts + 1):
         try:
-            with session.post(url, json=body, headers=headers, timeout=timeout, stream=True) as resp:
-                if resp.status_code == 429 or resp.status_code >= 500:
+            with session.get(URL, params=query, headers={"User-Agent": USER_AGENT},
+                             timeout=timeout, stream=True) as resp:
+                if resp.status_code >= 500:
                     err = f"HTTP {resp.status_code} {resp.reason}"
-                elif resp.status_code in (401, 402, 403):
-                    raise AccountError(f"HTTP {resp.status_code} {resp.reason}: {resp.text[:200]}")
+                elif resp.status_code in (401, 403, 429):  # bad key, or out of searches for the hour or month
+                    raise AccountError(f"HTTP {resp.status_code} {resp.reason}: {_scrub(resp.text[:200], key)}")
                 elif resp.status_code >= 400:  # bad query: won't fix itself
-                    raise FetchError(f"HTTP {resp.status_code} {resp.reason}: {resp.text[:200]}")
+                    raise FetchError(f"HTTP {resp.status_code} {resp.reason}: {_scrub(resp.text[:200], key)}")
                 else:
-                    return _read_capped(resp)
+                    return _read_capped(resp).replace(key.encode(), b"<api_key>")
         except requests.exceptions.SSLError as exc:
             raise FetchError(f"SSL error: {type(exc).__name__}") from None
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as exc:
-            err = type(exc).__name__
+            err = type(exc).__name__  # str(exc) can include the URL, and so the key
         if attempt == attempts:
             raise FetchError(err)
         wait = 2 ** attempt
-        log.warning("%s: %s, retrying in %ds (%d/%d)", url, err, wait, attempt, attempts)
+        log.warning("%s: %s, retrying in %ds (%d/%d)", URL, err, wait, attempt, attempts)
         time.sleep(wait)
     raise AssertionError("unreachable")
 
@@ -154,6 +169,9 @@ def check(blob: bytes) -> dict:
         raise FetchError(f"response is not JSON ({blob[:80]!r})") from None
     if not isinstance(doc, dict):
         raise FetchError(f"response is not a JSON object ({blob[:80]!r})")
+    error = doc.get("error")
+    if error and NO_RESULTS not in str(error):
+        raise FetchError(f"SerpApi error: {str(error)[:200]}")
     return doc
 
 
@@ -189,22 +207,23 @@ def fetch(sources: Path = DEFAULT_SOURCES, key: str | None = None, *, force: boo
             blobs = {}
             for endpoint in ENDPOINTS:  # both or neither, so a company's two files are from the same run
                 spent += 1
-                blobs[endpoint] = download(endpoint, c.query(endpoint), key, session=session)
+                blobs[endpoint] = download(c.query(endpoint), key, session=session)
                 check(blobs[endpoint])
         except AccountError:
-            log.error("serper: stopped after %d credits; files already saved are kept", spent)
+            log.error("serpapi: stopped after %d searches; companies already saved are kept, and the next run "
+                      "carries on from there", spent)
             raise
         except FetchError as exc:
-            log.error("serper: %s (%s): %s", c.pdl_id, c.name, exc)
+            log.error("serpapi: %s (%s): %s", c.pdl_id, c.name, exc)
             counts["failed"] += 1
             continue
         for endpoint, blob in blobs.items():
             write_atomic(folder / f"{endpoint}.json", blob)
         counts["searched"] += 1
-        log.info("serper: %s (%s) saved", c.pdl_id, c.name)
+        log.info("serpapi: %s (%s) saved", c.pdl_id, c.name)
     if counts["over_budget"]:
-        log.warning("serper: %d companies not searched: --max-queries %d reached", counts["over_budget"], max_queries)
-    log.info("serper: %d searched, %d already up to date, %d failed, %d credits used",
+        log.warning("serpapi: %d companies not searched: --max-queries %d reached", counts["over_budget"], max_queries)
+    log.info("serpapi: %d searched, %d already up to date, %d failed, %d searches used",
              counts["searched"], counts["fresh"], counts["failed"], spent)
     return counts
 
@@ -216,11 +235,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--older-than", type=float, metavar="DAYS",
                     help="search again companies whose results are older than DAYS days")
     ap.add_argument("--max-queries", type=int, default=DEFAULT_MAX_QUERIES,
-                    help=f"most Serper credits to spend in this run (default {DEFAULT_MAX_QUERIES})")
+                    help=f"most SerpApi searches to spend in this run (default {DEFAULT_MAX_QUERIES})")
     ap.add_argument("--only", action="append", metavar="PDL_ID", help="search only this company (repeatable)")
     args = ap.parse_args(argv)
 
-    try:  # pick up SERPER_API_KEY from .env; real environment variables win
+    try:  # pick up SERPAPI_API_KEY from .env; real environment variables win
         from dotenv import load_dotenv
 
         load_dotenv(ROOT / ".env")
@@ -232,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         counts = fetch(args.sources, force=args.force, older_than_days=args.older_than,
                        max_queries=args.max_queries, only=set(args.only) if args.only else None)
     except FetchError as exc:
-        log.error("serper: %s", exc)
+        log.error("serpapi: %s", exc)
         return 1
     return 1 if counts["failed"] else 0
 

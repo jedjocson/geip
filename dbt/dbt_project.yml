@@ -49,7 +49,7 @@ seeds:
     pdl_countries:
       # People Data Labs' country names (lowercase English, as in datasources/pdl/companies.csv) for the
       # dashboard's 10 countries: ISO3 code, and the Google country (gl) and language (hl) that
-      # fetch_serper.py searches each company's country with. fetch_serper.py reads this file too.
+      # fetch_serpapi.py searches each company's country with. fetch_serpapi.py reads this file too.
       +column_types: {pdl_country: text, country_code: text, gl: text, hl: text}
     country_timezones:
       # IANA time zone of each country's capital (mainland Portugal and Spain, metropolitan

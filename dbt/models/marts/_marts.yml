@@ -130,7 +130,7 @@ models:
     description: >
       One row per People Data Labs company (small, recently founded, no website in PDL) in the dashboard's
       countries: its LinkedIn page and the check done by hand, and the business contact details Google
-      (Serper.dev) has for it. Business contact points only: generic mailboxes, company phone numbers and
+      (SerpApi) has for it. Business contact points only: generic mailboxes, company phone numbers and
       pages, no people.
     columns:
       - name: pdl_id
@@ -151,7 +151,7 @@ models:
         data_tests:
           - accepted_values: {arguments: {values: [exists, gone, wrong_company, not checked]}}
       - name: searched_at
-        description: When fetch_serper.py last searched the company; NULL if never.
+        description: When fetch_serpapi.py last searched the company; NULL if never.
       - name: found_website
         description: The company's website, from its LinkedIn page if listed there, else from Google.
       - name: phone

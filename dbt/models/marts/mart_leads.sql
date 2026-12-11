@@ -1,12 +1,12 @@
 -- One row per PDL company: its LinkedIn link and check, and the business contact details found for it.
--- Per channel the best candidate from stg_serper_contact wins: one that names the company first, then
+-- Per channel the best candidate from stg_serpapi_contact wins: one that names the company first, then
 -- the lowest priority. The website listed on LinkedIn (checked by hand) beats any search result.
 --   match_confidence  high   every contact detail shown comes from a result that names the company
 --                     low    at least one doesn't: check it before using it
 --                     none   nothing found (or not searched yet)
 --   contactable       at least one of phone, email, website, facebook, instagram. LinkedIn alone is not enough.
 with candidates as (
-    select pdl_id, channel, value, matched, priority from {{ ref('stg_serper_contact') }}
+    select pdl_id, channel, value, matched, priority from {{ ref('stg_serpapi_contact') }}
     union all
     select pdl_id, 'website', website_on_linkedin, true, 0
     from {{ ref('company') }} where website_on_linkedin is not null
@@ -39,17 +39,17 @@ place as (
     select distinct on (r.pdl_id)
         r.pdl_id,
         nullif(p.value ->> 'address', '') as address,
-        case when p.value ->> 'cid' ~ '^\d+$' then 'https://maps.google.com/?cid=' || (p.value ->> 'cid') end as maps_url,
+        case when p.value ->> 'data_cid' ~ '^\d+$' then 'https://maps.google.com/?cid=' || (p.value ->> 'data_cid') end
+            as maps_url,
         {{ names_match(name_key('p.value ->> \'title\''), name_key('c.company_name')) }} as matched,
         (p.value ->> 'position')::integer as position
-    from {{ ref('stg_serper_result') }} r
+    from {{ ref('stg_serpapi_result') }} r
     join {{ ref('company') }} c using (pdl_id)
-    cross join lateral jsonb_array_elements(
-        case when jsonb_typeof(r.response -> 'places') = 'array' then r.response -> 'places' else '[]' end) p
-    where r.endpoint = 'places'
+    cross join lateral jsonb_array_elements({{ serpapi_places('r.response') }}) p
+    where r.endpoint = 'maps'
       and ({{ names_match(name_key('p.value ->> \'title\''), name_key('c.company_name')) }}
            or ((p.value ->> 'position')::integer = 1
-               and coalesce(p.value ->> 'phoneNumber', p.value ->> 'website', '') <> ''))
+               and coalesce(p.value ->> 'phone', p.value ->> 'website', '') <> ''))
     order by r.pdl_id, matched desc, position
 )
 

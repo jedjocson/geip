@@ -192,13 +192,14 @@ and waits about half a minute.
 The **Leads** page (`dashboard/pages/leads.py`) lists the companies from People Data Labs, each with its
 LinkedIn link, and which of them we found a way to contact. Nothing here runs in the weekly refresh; run these
 steps from the repository folder whenever you want a new or updated list (setup as in part 6, plus the
-`SNOWFLAKE_*` and `SERPER_API_KEY` lines in `.env`):
+`SNOWFLAKE_*` and `SERPAPI_API_KEY` lines in `.env`):
 
 1. `.venv/bin/python fetch_pdl.py` saves the companies to `datasources/pdl/companies.csv`.
-2. `.venv/bin/python fetch_serper.py` searches Google for every company: two searches (two credits) per
-   company, saved to `datasources/serper/`. Companies searched before are skipped; add
-   `--older-than 90` to search again results older than 90 days. `--max-queries` caps the credits (default
-   100).
+2. `.venv/bin/python fetch_serpapi.py` searches Google through SerpApi for every company: two searches per
+   company (a web search and a Google Maps search), saved to `datasources/serpapi/`. Companies searched before
+   are skipped, so if a run stops at SerpApi's limit (the free plan allows 50 searches an hour and 250 a
+   month), run it again later and it carries on. `--older-than 90` searches again results older than 90 days;
+   `--max-queries` caps the searches per run (default 50).
 3. `.venv/bin/python ingest_leads.py` loads the files into Supabase. Run it after any of the steps above;
    unchanged files are skipped.
 4. `dbt build --project-dir dbt --profiles-dir dbt --select +mart_leads` rebuilds `marts.mart_leads` (or wait for

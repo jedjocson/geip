@@ -9,7 +9,7 @@ with raw_rows as (
     union all
     select file_id, count(*) from {{ source('raw', 'linkedin_checks') }} group by 1
     union all
-    select file_id, count(*) from {{ source('raw', 'serper_results') }} group by 1
+    select file_id, count(*) from {{ source('raw', 'serpapi_results') }} group by 1
 )
 
 select f.file_id, f.source, f.rows_parsed, f.rows_loaded, coalesce(sum(r.n), 0) as raw_rows

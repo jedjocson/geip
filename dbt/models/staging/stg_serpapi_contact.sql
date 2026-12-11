@@ -1,4 +1,4 @@
--- Every contact detail the Serper results offer for a company, one row per candidate, before choosing.
+-- Every contact detail the SerpApi results offer for a company, one row per candidate, before choosing.
 --   channel    phone, email, website, facebook or instagram
 --   matched    the result carrying it names the company (macro names_match on the title, or on the
 --              website's domain); unmatched candidates are kept only where the search was specific
@@ -15,24 +15,23 @@ places as (
         r.pdl_id,
         (p.value ->> 'position')::integer as position,
         p.value ->> 'title' as title,
-        nullif(p.value ->> 'phoneNumber', '') as phone,
+        nullif(p.value ->> 'phone', '') as phone,
         nullif(p.value ->> 'website', '') as website,
         {{ names_match(name_key('p.value ->> \'title\''), 'c.name_key') }} as matched
-    from {{ ref('stg_serper_result') }} r
+    from {{ ref('stg_serpapi_result') }} r
     join company c using (pdl_id)
-    cross join lateral jsonb_array_elements(
-        case when jsonb_typeof(r.response -> 'places') = 'array' then r.response -> 'places' else '[]' end) p
-    where r.endpoint = 'places'
+    cross join lateral jsonb_array_elements({{ serpapi_places('r.response') }}) p
+    where r.endpoint = 'maps'
 ),
 
 knowledge as (
     select
         r.pdl_id,
-        nullif(r.response -> 'knowledgeGraph' ->> 'website', '') as website,
-        {{ names_match(name_key('r.response -> \'knowledgeGraph\' ->> \'title\''), 'c.name_key') }} as matched
-    from {{ ref('stg_serper_result') }} r
+        nullif(r.response -> 'knowledge_graph' ->> 'website', '') as website,
+        {{ names_match(name_key('r.response -> \'knowledge_graph\' ->> \'title\''), 'c.name_key') }} as matched
+    from {{ ref('stg_serpapi_result') }} r
     join company c using (pdl_id)
-    where r.endpoint = 'search' and jsonb_typeof(r.response -> 'knowledgeGraph') = 'object'
+    where r.endpoint = 'search' and jsonb_typeof(r.response -> 'knowledge_graph') = 'object'
 ),
 
 organic as (
@@ -44,10 +43,11 @@ organic as (
         lower(substring(o.value ->> 'link' from '^https?://(?:www\.)?([^/:?#]+)')) as host,
         o.value ->> 'title' as title,
         o.value ->> 'snippet' as snippet
-    from {{ ref('stg_serper_result') }} r
+    from {{ ref('stg_serpapi_result') }} r
     join company c using (pdl_id)
     cross join lateral jsonb_array_elements(
-        case when jsonb_typeof(r.response -> 'organic') = 'array' then r.response -> 'organic' else '[]' end) o
+        case when jsonb_typeof(r.response -> 'organic_results') = 'array' then r.response -> 'organic_results'
+             else '[]' end) o
     where r.endpoint = 'search'
 ),
 

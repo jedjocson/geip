@@ -1,5 +1,5 @@
 -- Global Economic Intelligence Platform: raw storage for WTO Timeseries API and Eurostat ingestion, and for
--- the lead files (People Data Labs companies, the LinkedIn checklist, Serper searches) loaded by ingest_leads.py.
+-- the lead files (People Data Labs companies, the LinkedIn checklist, SerpApi searches) loaded by ingest_leads.py.
 -- Safe to run repeatedly. The staging, core and marts schemas are built by dbt (see dbt/).
 
 -- ingest_wto.py and ingest_eurostat.py may both apply this file at once (parallel workflow jobs);
@@ -11,7 +11,7 @@ CREATE SCHEMA IF NOT EXISTS raw;
 -- One row per distinct download. sha256 (over the parsed rows) makes reruns idempotent.
 CREATE TABLE IF NOT EXISTS raw.files (
     file_id         serial PRIMARY KEY,
-    source          text        NOT NULL,          -- wto, eurostat, pdl, linkedin_checks or serper
+    source          text        NOT NULL,          -- wto, eurostat, pdl, linkedin_checks or serpapi
     path            text        NOT NULL,
     sha256          char(64)    NOT NULL UNIQUE,
     ingested_at     timestamptz NOT NULL DEFAULT now(),
@@ -158,11 +158,11 @@ CREATE TABLE IF NOT EXISTS raw.linkedin_checks (
     PRIMARY KEY (file_id, pdl_id)
 );
 
--- Every Serper.dev response (fetch_serper.py), unchanged: one raw.files row (source serper) and one row
--- here per datasources/serper/<pdl_id>/<endpoint>.json version.
-CREATE TABLE IF NOT EXISTS raw.serper_results (
+-- Every SerpApi response (fetch_serpapi.py), unchanged: one raw.files row (source serpapi) and one row
+-- here per datasources/serpapi/<pdl_id>/<endpoint>.json version.
+CREATE TABLE IF NOT EXISTS raw.serpapi_results (
     file_id         integer PRIMARY KEY REFERENCES raw.files(file_id) ON DELETE CASCADE,
     pdl_id          text    NOT NULL,
-    endpoint        text    NOT NULL CHECK (endpoint IN ('search', 'places')),
+    endpoint        text    NOT NULL CHECK (endpoint IN ('search', 'maps')),
     response        jsonb   NOT NULL
 );

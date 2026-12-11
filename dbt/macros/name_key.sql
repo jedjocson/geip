@@ -15,3 +15,14 @@ regexp_replace(
 (length({{ a }}) >= 4 and length({{ b }}) >= 4
  and (strpos({{ a }}, {{ b }}) > 0 or strpos({{ b }}, {{ a }}) > 0))
 {%- endmacro %}
+
+{#- The Google Maps results in a SerpApi google_maps response, as a jsonb array: `local_results`, or, when
+    Google went straight to one place, `place_results` as a one-element array (position 1). -#}
+{% macro serpapi_places(response) -%}
+case
+    when jsonb_typeof({{ response }} -> 'local_results') = 'array' then {{ response }} -> 'local_results'
+    when jsonb_typeof({{ response }} -> 'place_results') = 'object'
+        then jsonb_build_array(jsonb_build_object('position', 1) || ({{ response }} -> 'place_results'))
+    else '[]'::jsonb
+end
+{%- endmacro %}

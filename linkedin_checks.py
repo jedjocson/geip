@@ -16,7 +16,7 @@ Check columns (fill them in Excel, LibreOffice or Google Sheets and save as CSV)
     checked_by              your initials
     checked_at              date of the check, 2026-12-11
 
-Nothing depends on it: fetch_serper.py searches every company whether checked or not. A website listed
+Nothing depends on it: fetch_serpapi.py searches every company whether checked or not. A website listed
 here beats any search result. Commas or semicolons as separators both work, so a spreadsheet saved with European regional settings is fine.
 
 Usage:

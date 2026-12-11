@@ -16,7 +16,7 @@ sources:
               - accepted_values: {arguments: {values: [pending, loaded, failed]}}
           - name: source
             data_tests:
-              - accepted_values: {arguments: {values: [wto, eurostat, pdl, linkedin_checks, serper]}}
+              - accepted_values: {arguments: {values: [wto, eurostat, pdl, linkedin_checks, serpapi]}}
       - name: wto_observations
       - name: eurostat_observations
       - name: pdl_companies
@@ -27,5 +27,5 @@ sources:
           - name: linkedin_page
             data_tests:
               - accepted_values: {arguments: {values: [exists, gone, wrong_company]}}
-      - name: serper_results
-        description: Every Serper.dev response (fetch_serper.py), unchanged, one per file version.
+      - name: serpapi_results
+        description: Every SerpApi response (fetch_serpapi.py), unchanged, one per file version.

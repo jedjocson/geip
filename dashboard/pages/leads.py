@@ -1,7 +1,7 @@
 """Leads: which of the People Data Labs companies can we contact?
 
 Reads marts.mart_leads: one row per company from fetch_pdl.py, its LinkedIn page and the check done
-by hand (optional), and the business contact details Google (Serper.dev) has for it. Companies are sorted by
+by hand (optional), and the business contact details Google (SerpApi) has for it. Companies are sorted by
 their country's rank under the priorities set on the main page, then newest first.
 """
 
@@ -41,7 +41,7 @@ st.markdown(
 
 leads = load()
 if leads is None or leads.empty:
-    st.info("No leads loaded yet. Run fetch_pdl.py, fetch_serper.py and ingest_leads.py (see SETUP.md).")
+    st.info("No leads loaded yet. Run fetch_pdl.py, fetch_serpapi.py and ingest_leads.py (see SETUP.md).")
     st.stop()
 
 rank = st.session_state.get("country_rank")
@@ -103,4 +103,4 @@ st.dataframe(
     },
 )
 st.caption("Sources: People Data Labs free company dataset (companies), LinkedIn (optional check by hand), Google via "
-           "Serper.dev (contact details). Business contact points only: no names or personal addresses are collected.")
+           "SerpApi (contact details). Business contact points only: no names or personal addresses are collected.")

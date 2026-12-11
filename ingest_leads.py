@@ -2,15 +2,15 @@
 
     datasources/pdl/companies.csv              -> raw.pdl_companies     (source pdl, from fetch_pdl.py)
     datasources/pdl/linkedin_checks.csv        -> raw.linkedin_checks   (source linkedin_checks, filled in by hand)
-    datasources/serper/<pdl_id>/<endpoint>.json -> raw.serper_results   (source serper, from fetch_serper.py)
+    datasources/serpapi/<pdl_id>/<endpoint>.json -> raw.serpapi_results   (source serpapi, from fetch_serpapi.py)
 
 Every file is one raw.files row. A file counts as a new version when its content or its modification
 time changed since it was last loaded; the newest version (latest modified_at) is the current one, so
 undoing an edit in the checklist and saving it again takes effect. Running it twice loads nothing the
-second time. Matching companies with their Serper results, and the contact details, are built by dbt
+second time. Matching companies with their SerpApi results, and the contact details, are built by dbt
 (marts.mart_leads).
 
-Run it after fetch_pdl.py, after editing linkedin_checks.csv and after fetch_serper.py. It doesn't
+Run it after fetch_pdl.py, after editing linkedin_checks.csv and after fetch_serpapi.py. It doesn't
 fetch anything itself. Missing files are skipped.
 
 Usage:
@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-import fetch_serper
+import fetch_serpapi
 import ingest_wto
 import linkedin_checks
 
@@ -106,12 +106,12 @@ def parse_checks(path: Path) -> Parsed:
                   *_version("linkedin_checks", path, path.read_bytes()))
 
 
-def parse_serper(path: Path) -> Parsed:
+def parse_serpapi(path: Path) -> Parsed:
     from psycopg.types.json import Jsonb
 
     endpoint = path.stem
-    if endpoint not in fetch_serper.ENDPOINTS:
-        raise ValueError(f"{path}: not a Serper endpoint file ({', '.join(fetch_serper.ENDPOINTS)})")
+    if endpoint not in fetch_serpapi.ENDPOINTS:
+        raise ValueError(f"{path}: not a SerpApi endpoint file ({', '.join(fetch_serpapi.ENDPOINTS)})")
     content = path.read_bytes()
     try:
         doc = json.loads(content)
@@ -120,8 +120,8 @@ def parse_serper(path: Path) -> Parsed:
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: not a JSON object")
     row = (path.parent.name, endpoint, Jsonb(doc))
-    return Parsed("serper", path, "raw.serper_results", ["pdl_id", "endpoint", "response"], [row],
-                  *_version("serper", path, content))
+    return Parsed("serpapi", path, "raw.serpapi_results", ["pdl_id", "endpoint", "response"], [row],
+                  *_version("serpapi", path, content))
 
 
 def discover(sources: Path) -> list[Parsed]:
@@ -132,8 +132,8 @@ def discover(sources: Path) -> list[Parsed]:
         found.append(parse_companies(pdl / linkedin_checks.COMPANIES))
     if (pdl / linkedin_checks.FILENAME).exists():
         found.append(parse_checks(pdl / linkedin_checks.FILENAME))
-    for path in sorted((sources / fetch_serper.FOLDER).glob("*/*.json")):
-        found.append(parse_serper(path))
+    for path in sorted((sources / fetch_serpapi.FOLDER).glob("*/*.json")):
+        found.append(parse_serpapi(path))
     return found
 
 
