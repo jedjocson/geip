@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: raw
     schema: raw
-    description: Loaded by ingest_wto.py and ingest_eurostat.py exactly as parsed from the WTO Timeseries API and Eurostat.
+    description: Loaded by ingest_wto.py and ingest_eurostat.py exactly as parsed from the WTO Timeseries API and Eurostat, and by ingest_leads.py from the lead files.
     tables:
       - name: files
         columns:
@@ -14,5 +14,12 @@ sources:
           - name: status
             data_tests:
               - accepted_values: {arguments: {values: [pending, loaded, failed]}}
+          - name: source
+            data_tests:
+              - accepted_values: {arguments: {values: [wto, eurostat, pdl, serpapi]}}
       - name: wto_observations
       - name: eurostat_observations
+      - name: pdl_companies
+        description: Every row of datasources/pdl/companies.csv (People Data Labs, fetch_pdl.py), per file version.
+      - name: serpapi_results
+        description: Every SerpApi response (fetch_serpapi.py), unchanged, one per file version.
