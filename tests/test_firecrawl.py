@@ -213,3 +213,23 @@ def test_mart_leads_takes_details_from_the_website(conn, tmp_path):
 
     c = got["C3"]
     assert not c["contactable"] and c["website_status"] is None and c["phone"] is None
+
+
+def test_scrapes_already_in_the_database_are_skipped_and_logs_can_be_redacted(tmp_path, caplog):
+    s = FakeSession(FakeResponse(400, b'{"error": "cannot scrape https://www.777bar-restaurant.fr/"}'))
+    loaded = {"B2": ("https://nordlys.dk", 9e12)}
+    counts = fetch(tmp_path, s, loaded=loaded, redact=True)
+    assert counts == {"scraped": 0, "fresh": 1, "failed": 1, "over_budget": 0}
+    assert "777" not in caplog.text and "A1: HTTP 400" in caplog.text
+    moved = {"B2": ("https://old-nordlys.dk", 9e12)}  # scraped for another website: scrape again
+    assert fetch(tmp_path, FakeSession(), SITES[1:], loaded=moved)["scraped"] == 1
+
+
+def test_loaded_in_db_is_the_newest_scrape(conn, tmp_path):
+    write_companies(tmp_path)
+    write_firecrawl(tmp_path, "A1", "https://old.fr", page())
+    os.utime(tmp_path / "firecrawl" / "A1.json", ns=(10**18, 10**18))
+    ingest(conn, tmp_path)
+    write_firecrawl(tmp_path, "A1", "https://new.fr", page())
+    ingest(conn, tmp_path)
+    assert fetch_firecrawl.loaded_in_db(conn)["A1"][0] == "https://new.fr"

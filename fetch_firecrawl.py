@@ -23,6 +23,11 @@ minute), and a 429 is waited out and retried. The run carries on past a site tha
 at the end if any did. A refused key or running out of credits stops the run; run it again later and
 it picks up where it stopped.
 
+The saved files on disk and, with --skip-loaded, the scrapes already in the database
+(raw.firecrawl_results) both count, so it also works on a machine without the earlier files, such as the
+GitHub Actions runner. --redact-logs logs companies by PDL id only, without names, URLs or Firecrawl's
+error text (GitHub Actions logs of a public repository are public).
+
 The API key is read from FIRECRAWL_API_KEY (environment or .env) and sent as a Bearer token. It never
 appears in log or error messages. The database is read through DATABASE_URL, as for ingest_wto.py.
 
@@ -30,6 +35,7 @@ Usage:
     python fetch_firecrawl.py
     python fetch_firecrawl.py --older-than 90
     python fetch_firecrawl.py --only <pdl_id>
+    python fetch_firecrawl.py --skip-loaded --redact-logs     # GitHub Actions
 """
 
 from __future__ import annotations
@@ -96,6 +102,20 @@ def to_scrape(conn) -> list[Site]:
     return [Site(*r) for r in rows]
 
 
+def loaded_in_db(conn) -> dict[str, tuple[str, float]]:
+    """pdl_id -> (website, when saved as epoch seconds) of its newest scrape loaded in raw.firecrawl_results."""
+    rows = conn.execute(
+        """select distinct on (r.pdl_id) r.pdl_id, r.website, extract(epoch from f.modified_at)
+           from raw.firecrawl_results r join raw.files f using (file_id)
+           where f.status = 'loaded' order by r.pdl_id, f.modified_at desc, r.file_id desc""").fetchall()
+    return {pdl_id: (website, float(saved)) for pdl_id, website, saved in rows}
+
+
+def brief(exc: Exception) -> str:
+    """An error message cut before any detail that may quote a site: "HTTP 408: {...}" -> "HTTP 408"."""
+    return re.split(r"[:(]", str(exc), maxsplit=1)[0].strip() or type(exc).__name__
+
+
 def host(url: str) -> str:
     h = (urlsplit(url if "://" in url else f"https://{url}").hostname or "").lower()
     return h.removeprefix("www.")
@@ -140,8 +160,8 @@ class Client:
     """POSTs scrapes, spaced `interval` seconds apart, counting the credits spent."""
 
     def __init__(self, key: str, session: requests.Session | None = None, interval: float = DEFAULT_INTERVAL,
-                 attempts: int = 4, timeout: float = 90):
-        self.key, self.session, self.interval = key, session or requests.Session(), interval
+                 attempts: int = 4, timeout: float = 90, redact: bool = False):
+        self.key, self.session, self.interval, self.redact = key, session or requests.Session(), interval, redact
         self.attempts, self.timeout = attempts, timeout
         self.spent, self._last = 0, 0.0
 
@@ -180,7 +200,8 @@ class Client:
                 err = type(exc).__name__
             if attempt == self.attempts:
                 raise FetchError(err)
-            log.warning("firecrawl: %s: %s, retrying in %ds (%d/%d)", url, err, wait, attempt, self.attempts)
+            log.warning("firecrawl: %s: %s, retrying in %ds (%d/%d)", "page" if self.redact else url,
+                        err.split(":")[0] if self.redact else err, wait, attempt, self.attempts)
             time.sleep(wait)
         raise AssertionError("unreachable")
 
@@ -226,19 +247,28 @@ def write_atomic(path: Path, content: bytes) -> None:
 
 def fetch(sites: list[Site], sources: Path = DEFAULT_SOURCES, key: str | None = None, *, force: bool = False,
           older_than_days: float | None = None, max_pages: int = DEFAULT_MAX_PAGES, only: set[str] | None = None,
-          interval: float = DEFAULT_INTERVAL, session: requests.Session | None = None) -> dict[str, int]:
-    """Scrape the sites that need it. Returns counts: scraped, fresh, failed, over_budget."""
+          interval: float = DEFAULT_INTERVAL, session: requests.Session | None = None,
+          loaded: dict[str, tuple[str, float]] | None = None, redact: bool = False) -> dict[str, int]:
+    """Scrape the sites that need it. Returns counts: scraped, fresh, failed, over_budget.
+
+    loaded: pdl_id -> (website, when) of the scrapes in the database (loaded_in_db); they count like the
+    files on disk. redact: log PDL ids only.
+    """
     key = key or os.environ.get(KEY_ENV, "").strip()
     if not key:
         raise FetchError(f"{KEY_ENV} is not set (see .env.example)")
     if only:
         sites = [s for s in sites if s.pdl_id in only]
-    client = Client(key, session, interval)
+    client = Client(key, session, interval, redact=redact)
     now = time.time()
     counts = {"scraped": 0, "fresh": 0, "failed": 0, "over_budget": 0}
     for s in sites:
         path = sources / FOLDER / f"{s.pdl_id}.json"
-        if not force and is_fresh(path, s.website, older_than_days, now):
+        db = (loaded or {}).get(s.pdl_id)
+        in_db = db is not None and db[0] == s.website and (
+            older_than_days is None or now - db[1] < older_than_days * 86400)
+        who = s.pdl_id if redact else f"{s.pdl_id} ({s.name}, {s.website})"
+        if not force and (in_db or is_fresh(path, s.website, older_than_days, now)):
             counts["fresh"] += 1
             continue
         if client.spent + len(PAGES) > max_pages:
@@ -256,13 +286,13 @@ def fetch(sites: list[Site], sources: Path = DEFAULT_SOURCES, key: str | None = 
                       "carries on from there", client.spent)
             raise
         except FetchError as exc:
-            log.error("firecrawl: %s (%s, %s): %s", s.pdl_id, s.name, s.website, exc)
+            log.error("firecrawl: %s: %s", who, brief(exc) if redact else exc)
             counts["failed"] += 1
             continue
         doc = {"website": s.website, "pages": pages}
         write_atomic(path, json.dumps(doc, ensure_ascii=False).encode())
         counts["scraped"] += 1
-        log.info("firecrawl: %s (%s) saved: %s", s.pdl_id, s.name, ", ".join(p["url"] for p in pages))
+        log.info("firecrawl: %s saved: %s", who, ", ".join(p["page"] if redact else p["url"] for p in pages))
     if counts["over_budget"]:
         log.warning("firecrawl: %d sites not scraped: --max-pages %d reached", counts["over_budget"], max_pages)
     log.info("firecrawl: %d scraped, %d already up to date, %d failed, %d credits used",
@@ -280,6 +310,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--interval", type=float, default=DEFAULT_INTERVAL,
                     help=f"seconds between requests (default {DEFAULT_INTERVAL})")
     ap.add_argument("--only", action="append", metavar="PDL_ID", help="scrape only this company (repeatable)")
+    ap.add_argument("--skip-loaded", action="store_true",
+                    help="also skip sites already scraped according to the database")
+    ap.add_argument("--redact-logs", action="store_true", help="log PDL ids only: no names, URLs or error details")
     args = ap.parse_args(argv)
 
     try:  # pick up FIRECRAWL_API_KEY and DATABASE_URL from .env; real environment variables win
@@ -295,11 +328,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with ingest_wto.connect() as conn:
             sites = to_scrape(conn)
+            loaded = loaded_in_db(conn) if args.skip_loaded else None
         counts = fetch(sites, args.sources, force=args.force, older_than_days=args.older_than,
                        max_pages=args.max_pages, only=set(args.only) if args.only else None,
-                       interval=args.interval)
+                       interval=args.interval, loaded=loaded, redact=args.redact_logs)
     except FetchError as exc:
-        log.error("firecrawl: %s", exc)
+        log.error("firecrawl: %s", brief(exc) if args.redact_logs else exc)
         return 1
     return 1 if counts["failed"] else 0
 

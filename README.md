@@ -159,7 +159,8 @@ sorted by their country's rank under the main page's priorities. Setup:
 ## Leads (People Data Labs, LinkedIn, SerpApi, Firecrawl)
 
 Once the dashboard says which countries to target, the **Leads** page says which companies there we can
-contact. Run by hand, never in the weekly refresh ([SETUP.md, Leads](SETUP.md#leads-by-hand-optional)):
+contact. Run by hand or with the **Leads** GitHub Actions workflow, which only runs when started, never in the
+weekly refresh ([SETUP.md, Leads](SETUP.md#leads-by-hand-optional)):
 
 1. `fetch_pdl.py` runs `pdl_companies.sql` against People Data Labs' free company dataset in Snowflake: up to 10
    small (1–50 people), recently founded companies per country with a LinkedIn page and no website in PDL. It

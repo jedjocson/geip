@@ -16,6 +16,11 @@ A company that already has both files is skipped, so a rerun only searches what 
 carries on past a company whose search failed and exits 1 at the end if any did. A refused key, or
 SerpApi's hourly or monthly limit, stops the run; run it again later and it picks up where it stopped.
 
+--skip-loaded also counts as searched what is already in the database (raw.serpapi_results, read through
+DATABASE_URL), for a machine without the earlier files, such as the GitHub Actions runner. --redact-logs
+logs companies by PDL id only, without names or SerpApi's error text (GitHub Actions logs of a public
+repository are public).
+
 The API key is read from SERPAPI_API_KEY (environment or .env) and sent as the api_key query
 parameter. It never appears in log or error messages, and is blanked out of a saved response if
 SerpApi ever echoes it.
@@ -24,6 +29,7 @@ Usage:
     python fetch_serpapi.py
     python fetch_serpapi.py --older-than 90
     python fetch_serpapi.py --only <pdl_id>
+    python fetch_serpapi.py --skip-loaded --redact-logs     # GitHub Actions
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ import csv
 import json
 import logging
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass
@@ -104,6 +111,23 @@ def to_search(sources: Path, countries: dict[str, tuple[str, str]]) -> list[Comp
             raise FetchError(f"{r['id']}: country {r['country']!r} is not in {COUNTRIES.name}")
         out.append(Company(r["id"], r["name"], country, *countries[country]))
     return out
+
+
+def loaded_in_db(conn) -> dict[str, float]:
+    """pdl_id -> when its older endpoint was last saved (epoch seconds), for companies with every endpoint
+    loaded in raw.serpapi_results."""
+    rows = conn.execute(
+        """select pdl_id, extract(epoch from min(saved)) from (
+               select r.pdl_id, r.endpoint, max(f.modified_at) as saved
+               from raw.serpapi_results r join raw.files f using (file_id)
+               where f.status = 'loaded' group by r.pdl_id, r.endpoint) e
+           group by pdl_id having count(*) = %s""", (len(ENDPOINTS),)).fetchall()
+    return {pdl_id: float(saved) for pdl_id, saved in rows}
+
+
+def brief(exc: Exception) -> str:
+    """An error message cut before any detail that may quote a company: "HTTP 400 Bad Request: ..." -> "HTTP 400 Bad Request"."""
+    return re.split(r"[:(]", str(exc), maxsplit=1)[0].strip() or type(exc).__name__
 
 
 def is_fresh(folder: Path, older_than_days: float | None, now: float) -> bool:
@@ -184,8 +208,13 @@ def write_atomic(path: Path, content: bytes) -> None:
 
 def fetch(sources: Path = DEFAULT_SOURCES, key: str | None = None, *, force: bool = False,
           older_than_days: float | None = None, max_queries: int = DEFAULT_MAX_QUERIES,
-          only: set[str] | None = None, session: requests.Session | None = None) -> dict[str, int]:
-    """Search the companies that need it. Returns counts: searched, fresh, failed, over_budget."""
+          only: set[str] | None = None, session: requests.Session | None = None,
+          loaded: dict[str, float] | None = None, redact: bool = False) -> dict[str, int]:
+    """Search the companies that need it. Returns counts: searched, fresh, failed, over_budget.
+
+    loaded: pdl_id -> when it was last searched, from the database (loaded_in_db); counts as searched
+    like the files on disk. redact: log PDL ids only.
+    """
     key = key or os.environ.get(KEY_ENV, "").strip()
     if not key:
         raise FetchError(f"{KEY_ENV} is not set (see .env.example)")
@@ -197,7 +226,10 @@ def fetch(sources: Path = DEFAULT_SOURCES, key: str | None = None, *, force: boo
     counts = {"searched": 0, "fresh": 0, "failed": 0, "over_budget": 0}
     for c in companies:
         folder = sources / FOLDER / c.pdl_id
-        if not force and is_fresh(folder, older_than_days, now):
+        in_db = loaded is not None and c.pdl_id in loaded and (
+            older_than_days is None or now - loaded[c.pdl_id] < older_than_days * 86400)
+        who = c.pdl_id if redact else f"{c.pdl_id} ({c.name})"
+        if not force and (in_db or is_fresh(folder, older_than_days, now)):
             counts["fresh"] += 1
             continue
         if spent + len(ENDPOINTS) > max_queries:
@@ -214,13 +246,13 @@ def fetch(sources: Path = DEFAULT_SOURCES, key: str | None = None, *, force: boo
                       "carries on from there", spent)
             raise
         except FetchError as exc:
-            log.error("serpapi: %s (%s): %s", c.pdl_id, c.name, exc)
+            log.error("serpapi: %s: %s", who, brief(exc) if redact else exc)
             counts["failed"] += 1
             continue
         for endpoint, blob in blobs.items():
             write_atomic(folder / f"{endpoint}.json", blob)
         counts["searched"] += 1
-        log.info("serpapi: %s (%s) saved", c.pdl_id, c.name)
+        log.info("serpapi: %s saved", who)
     if counts["over_budget"]:
         log.warning("serpapi: %d companies not searched: --max-queries %d reached", counts["over_budget"], max_queries)
     log.info("serpapi: %d searched, %d already up to date, %d failed, %d searches used",
@@ -237,6 +269,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-queries", type=int, default=DEFAULT_MAX_QUERIES,
                     help=f"most SerpApi searches to spend in this run (default {DEFAULT_MAX_QUERIES})")
     ap.add_argument("--only", action="append", metavar="PDL_ID", help="search only this company (repeatable)")
+    ap.add_argument("--skip-loaded", action="store_true",
+                    help="also skip companies already searched according to the database (DATABASE_URL)")
+    ap.add_argument("--redact-logs", action="store_true", help="log PDL ids only: no names or error details")
     args = ap.parse_args(argv)
 
     try:  # pick up SERPAPI_API_KEY from .env; real environment variables win
@@ -248,10 +283,18 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
+        loaded = None
+        if args.skip_loaded:
+            import ingest_wto
+
+            with ingest_wto.connect() as conn:
+                loaded = loaded_in_db(conn)
+            log.info("serpapi: %d companies already searched according to the database", len(loaded))
         counts = fetch(args.sources, force=args.force, older_than_days=args.older_than,
-                       max_queries=args.max_queries, only=set(args.only) if args.only else None)
+                       max_queries=args.max_queries, only=set(args.only) if args.only else None,
+                       loaded=loaded, redact=args.redact_logs)
     except FetchError as exc:
-        log.error("serpapi: %s", exc)
+        log.error("serpapi: %s", brief(exc) if args.redact_logs else exc)
         return 1
     return 1 if counts["failed"] else 0
 
