@@ -167,16 +167,12 @@ contact. Run by hand, never in the weekly refresh ([SETUP.md, Leads](SETUP.md#le
 2. `fetch_serpapi.py` searches Google through SerpApi (the `google` and `google_maps` engines, in the company's
    country and language, from the `pdl_countries` seed) for every company, and saves each response as is to
    `datasources/serpapi/<pdl_id>/`.
-3. Optional: LinkedIn can't be fetched automatically, but whoever looks a company up there by hand can record
-   it in `datasources/pdl/linkedin_checks.csv` (page exists or not, its website, latest post).
-4. `ingest_leads.py` loads all three into `raw.pdl_companies`, `raw.linkedin_checks` and `raw.serpapi_results`,
-   one `raw.files` row per file version; the newest saved version of each file counts.
-5. dbt builds `core.company` and `marts.mart_leads`: one row per company with its LinkedIn link (and check, if
-   any), the
+3. `ingest_leads.py` loads both into `raw.pdl_companies` and `raw.serpapi_results`, one `raw.files` row per
+   file version; the newest saved version of each file counts.
+4. dbt builds `core.company` and `marts.mart_leads`: one row per company with its LinkedIn link (from PDL), the
    best phone number, generic email, website and Facebook/Instagram page found, `contactable` (at least one of
    them; LinkedIn alone doesn't count) and `match_confidence` (`high`: every detail comes from a result naming
-   the company; `low`: check it first; `none`: nothing found). A website listed on LinkedIn beats any search
-   result.
+   the company; `low`: check it first; `none`: nothing found).
 
 Only business contact points are kept: generic mailboxes such as info@ or kontakt@, company phone numbers and
 pages, never people's names or personal addresses. The lead files are gitignored (the repository is public),

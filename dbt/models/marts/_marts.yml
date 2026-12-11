@@ -129,7 +129,7 @@ models:
   - name: mart_leads
     description: >
       One row per People Data Labs company (small, recently founded, no website in PDL) in the dashboard's
-      countries: its LinkedIn page and the check done by hand, and the business contact details Google
+      countries: its LinkedIn page, and the business contact details Google
       (SerpApi) has for it. Business contact points only: generic mailboxes, company phone numbers and
       pages, no people.
     columns:
@@ -146,14 +146,10 @@ models:
       - name: linkedin_url
         description: The company's LinkedIn page, from PDL, with https:// added.
         data_tests: [not_null]  # https:// checked by assert_leads_linkedin_urls_are_links
-      - name: linkedin_status
-        description: Result of the LinkedIn check done by hand.
-        data_tests:
-          - accepted_values: {arguments: {values: [exists, gone, wrong_company, not checked]}}
       - name: searched_at
         description: When fetch_serpapi.py last searched the company; NULL if never.
       - name: found_website
-        description: The company's website, from its LinkedIn page if listed there, else from Google.
+        description: The company's website, from Google.
       - name: phone
         description: Phone number of the company's Google Maps listing.
       - name: generic_email

@@ -40,7 +40,7 @@ from pathlib import Path
 
 import requests
 
-import linkedin_checks
+import fetch_pdl
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCES = ROOT / "datasources"
@@ -90,12 +90,12 @@ def load_countries(path: Path = COUNTRIES) -> dict[str, tuple[str, str]]:
 
 def to_search(sources: Path, countries: dict[str, tuple[str, str]]) -> list[Company]:
     """Every company in datasources/pdl/companies.csv. Raises FetchError."""
-    path = sources / linkedin_checks.FOLDER / linkedin_checks.COMPANIES
+    path = sources / fetch_pdl.FOLDER / fetch_pdl.FILENAME
     if not path.exists():
         raise FetchError(f"{path} does not exist: run fetch_pdl.py first")
     try:
-        rows = linkedin_checks.companies(path)
-    except linkedin_checks.ChecksError as exc:
+        rows = fetch_pdl.read_companies(path)
+    except fetch_pdl.FetchError as exc:
         raise FetchError(str(exc)) from None
     out = []
     for r in rows:

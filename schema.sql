@@ -1,5 +1,5 @@
 -- Global Economic Intelligence Platform: raw storage for WTO Timeseries API and Eurostat ingestion, and for
--- the lead files (People Data Labs companies, the LinkedIn checklist, SerpApi searches) loaded by ingest_leads.py.
+-- the lead files (People Data Labs companies, SerpApi searches) loaded by ingest_leads.py.
 -- Safe to run repeatedly. The staging, core and marts schemas are built by dbt (see dbt/).
 
 -- ingest_wto.py and ingest_eurostat.py may both apply this file at once (parallel workflow jobs);
@@ -11,7 +11,7 @@ CREATE SCHEMA IF NOT EXISTS raw;
 -- One row per distinct download. sha256 (over the parsed rows) makes reruns idempotent.
 CREATE TABLE IF NOT EXISTS raw.files (
     file_id         serial PRIMARY KEY,
-    source          text        NOT NULL,          -- wto, eurostat, pdl, linkedin_checks or serpapi
+    source          text        NOT NULL,          -- wto, eurostat, pdl or serpapi
     path            text        NOT NULL,
     sha256          char(64)    NOT NULL UNIQUE,
     ingested_at     timestamptz NOT NULL DEFAULT now(),
@@ -138,24 +138,6 @@ CREATE TABLE IF NOT EXISTS raw.pdl_companies (
     founded         text,
     country         text,                   -- lowercase English name, e.g. united kingdom
     PRIMARY KEY (file_id, id)
-);
-
--- Every row of datasources/pdl/linkedin_checks.csv, the LinkedIn check done by hand (linkedin_checks.py).
--- Company facts only. Each saved version of the file is one raw.files row (source linkedin_checks).
-CREATE TABLE IF NOT EXISTS raw.linkedin_checks (
-    file_id                 integer NOT NULL REFERENCES raw.files(file_id) ON DELETE CASCADE,
-    pdl_id                  text    NOT NULL,
-    name                    text,
-    country                 text,
-    linkedin_url            text,
-    linkedin_page           text,       -- exists, gone, wrong_company; NULL = not checked yet
-    website_on_linkedin     text,
-    last_activity           text,       -- 2026-11 or 2026-11-20
-    employees_on_linkedin   integer,
-    notes                   text,
-    checked_by              text,
-    checked_at              date,
-    PRIMARY KEY (file_id, pdl_id)
 );
 
 -- Every SerpApi response (fetch_serpapi.py), unchanged: one raw.files row (source serpapi) and one row

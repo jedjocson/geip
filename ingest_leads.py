@@ -1,16 +1,14 @@
 """Load the lead files into PostgreSQL, as they are on disk.
 
-    datasources/pdl/companies.csv              -> raw.pdl_companies     (source pdl, from fetch_pdl.py)
-    datasources/pdl/linkedin_checks.csv        -> raw.linkedin_checks   (source linkedin_checks, filled in by hand)
-    datasources/serpapi/<pdl_id>/<endpoint>.json -> raw.serpapi_results   (source serpapi, from fetch_serpapi.py)
+    datasources/pdl/companies.csv                 -> raw.pdl_companies    (source pdl, from fetch_pdl.py)
+    datasources/serpapi/<pdl_id>/<endpoint>.json  -> raw.serpapi_results  (source serpapi, from fetch_serpapi.py)
 
 Every file is one raw.files row. A file counts as a new version when its content or its modification
 time changed since it was last loaded; the newest version (latest modified_at) is the current one, so
-undoing an edit in the checklist and saving it again takes effect. Running it twice loads nothing the
-second time. Matching companies with their SerpApi results, and the contact details, are built by dbt
+restoring an older companies.csv makes it current again. Running it twice loads nothing the second time. Matching companies with their SerpApi results, and the contact details, are built by dbt
 (marts.mart_leads).
 
-Run it after fetch_pdl.py, after editing linkedin_checks.csv and after fetch_serpapi.py. It doesn't
+Run it after fetch_pdl.py and after fetch_serpapi.py. It doesn't
 fetch anything itself. Missing files are skipped.
 
 Usage:
@@ -32,14 +30,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import fetch_pdl
 import fetch_serpapi
 import ingest_wto
-import linkedin_checks
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCES = ROOT / "datasources"
 
-PDL_COLUMNS = ["id", "name", "website", "linkedin_url", "industry", "size", "founded", "country"]
+PDL_COLUMNS = fetch_pdl.COLUMNS
 
 log = logging.getLogger("ingest_leads")
 
@@ -69,14 +67,11 @@ def _blank_to_none(v: str):
 
 def parse_companies(path: Path) -> Parsed:
     try:
-        rows = linkedin_checks.read_csv(path)
-    except linkedin_checks.ChecksError as exc:
+        rows = fetch_pdl.read_companies(path)
+    except fetch_pdl.FetchError as exc:
         raise ValueError(str(exc)) from None
     if not rows:
         raise ValueError(f"{path}: no companies")
-    missing = [c for c in PDL_COLUMNS if c not in rows[0]]
-    if missing:
-        raise ValueError(f"{path}: missing columns {missing}")
     seen, out = set(), []
     for i, r in enumerate(rows, start=2):
         if not r["id"]:
@@ -86,24 +81,6 @@ def parse_companies(path: Path) -> Parsed:
         seen.add(r["id"])
         out.append(tuple(_blank_to_none(r[c]) for c in PDL_COLUMNS))
     return Parsed("pdl", path, "raw.pdl_companies", PDL_COLUMNS, out, *_version("pdl", path, path.read_bytes()))
-
-
-def parse_checks(path: Path) -> Parsed:
-    try:
-        rows = linkedin_checks.read_csv(path)
-        linkedin_checks.validate(rows, path)
-    except linkedin_checks.ChecksError as exc:
-        raise ValueError(str(exc)) from None
-    out = []
-    for r in rows:
-        vals = {c: _blank_to_none(r.get(c, "")) for c in linkedin_checks.COLUMNS}
-        if vals["linkedin_page"]:
-            vals["linkedin_page"] = vals["linkedin_page"].lower()
-        if vals["employees_on_linkedin"]:
-            vals["employees_on_linkedin"] = int(vals["employees_on_linkedin"])
-        out.append(tuple(vals.values()))
-    return Parsed("linkedin_checks", path, "raw.linkedin_checks", linkedin_checks.COLUMNS, out,
-                  *_version("linkedin_checks", path, path.read_bytes()))
 
 
 def parse_serpapi(path: Path) -> Parsed:
@@ -127,11 +104,9 @@ def parse_serpapi(path: Path) -> Parsed:
 def discover(sources: Path) -> list[Parsed]:
     """Parse every lead file present. Raises ValueError on the first bad one."""
     found = []
-    pdl = sources / linkedin_checks.FOLDER
-    if (pdl / linkedin_checks.COMPANIES).exists():
-        found.append(parse_companies(pdl / linkedin_checks.COMPANIES))
-    if (pdl / linkedin_checks.FILENAME).exists():
-        found.append(parse_checks(pdl / linkedin_checks.FILENAME))
+    companies = sources / fetch_pdl.FOLDER / fetch_pdl.FILENAME
+    if companies.exists():
+        found.append(parse_companies(companies))
     for path in sorted((sources / fetch_serpapi.FOLDER).glob("*/*.json")):
         found.append(parse_serpapi(path))
     return found

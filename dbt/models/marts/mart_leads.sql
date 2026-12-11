@@ -1,15 +1,12 @@
 -- One row per PDL company: its LinkedIn link and check, and the business contact details found for it.
 -- Per channel the best candidate from stg_serpapi_contact wins: one that names the company first, then
--- the lowest priority. The website listed on LinkedIn (checked by hand) beats any search result.
+-- the lowest priority.
 --   match_confidence  high   every contact detail shown comes from a result that names the company
 --                     low    at least one doesn't: check it before using it
 --                     none   nothing found (or not searched yet)
 --   contactable       at least one of phone, email, website, facebook, instagram. LinkedIn alone is not enough.
 with candidates as (
     select pdl_id, channel, value, matched, priority from {{ ref('stg_serpapi_contact') }}
-    union all
-    select pdl_id, 'website', website_on_linkedin, true, 0
-    from {{ ref('company') }} where website_on_linkedin is not null
 ),
 
 best as (
@@ -62,11 +59,6 @@ select
     c.size,
     c.founded,
     c.linkedin_url,
-    coalesce(c.linkedin_page, 'not checked') as linkedin_status,
-    c.last_activity as linkedin_last_activity,
-    c.employees_on_linkedin,
-    c.linkedin_notes,
-    c.linkedin_checked_at,
     c.searched_at,
     x.found_website,
     x.phone,

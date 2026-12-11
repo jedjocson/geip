@@ -205,12 +205,6 @@ steps from the repository folder whenever you want a new or updated list (setup 
 4. `dbt build --project-dir dbt --profiles-dir dbt --select +mart_leads` rebuilds `marts.mart_leads` (or wait for
    Monday's refresh). The dashboard picks it up within an hour.
 
-Optional: if you look companies up on LinkedIn by hand, record it in `datasources/pdl/linkedin_checks.csv`
-(`fetch_pdl.py` keeps a row per company in it): `linkedin_page` (`exists`, `gone` or `wrong_company`),
-`website_on_linkedin`, `last_activity` (`2026-11`), `employees_on_linkedin`, `notes`, `checked_by`, `checked_at`
-(`2026-12-11`). Company facts only, no names of people. Then run `ingest_leads.py` and dbt again. A website
-listed there beats any search result; nothing else depends on it.
-
 `datasources/` is gitignored, so the lead files stay on your machine and in Supabase; keep it that way, as the
 repository is public.
 

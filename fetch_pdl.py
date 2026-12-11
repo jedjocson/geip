@@ -4,8 +4,7 @@ The query reads People Data Labs' free company dataset (a Snowflake Marketplace 
 companies in the dashboard's 10 countries. The CSV has a header row (the query's column names, as
 Snowflake returns them) and one row per company; NULLs are written as empty fields. The file is replaced
 only after the whole result has been fetched and checked, so a failed run leaves the previous file
-untouched. Afterwards it adds the new companies to datasources/pdl/linkedin_checks.csv, the optional
-checklist for anyone who looks companies up on LinkedIn by hand (see linkedin_checks.py).
+untouched.
 
 Connection settings come from the environment (or .env):
 
@@ -36,8 +35,6 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-import linkedin_checks
-
 ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCES = ROOT / "datasources"
 DEFAULT_QUERY = ROOT / "pdl_companies.sql"
@@ -45,6 +42,8 @@ FOLDER = "pdl"
 FILENAME = "companies.csv"
 MAX_ROWS = 200_000  # a sanity cap: the shortlist query should return a few thousand rows at most
 QUERY_TAG = "geip-fetch-pdl"
+# Columns fetch_serpapi.py and ingest_leads.py read from the CSV (lowercase; pdl_companies.sql must return them).
+COLUMNS = ["id", "name", "website", "linkedin_url", "industry", "size", "founded", "country"]
 
 log = logging.getLogger("fetch_pdl")
 
@@ -128,6 +127,22 @@ def to_csv(header: list[str], rows: list[tuple]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def read_companies(path: Path) -> list[dict[str, str]]:
+    """The rows of a companies.csv this script saved, with lowercase column names (Snowflake's are
+    uppercase). Raises FetchError if it can't be read or lacks a column the lead scripts need."""
+    try:
+        with path.open(newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            rows = [{k.strip().lower(): (v or "").strip() for k, v in r.items()} for r in reader]
+            header = [h.strip().lower() for h in reader.fieldnames or []]
+    except (OSError, UnicodeDecodeError) as exc:
+        raise FetchError(f"cannot read {path}: {exc}") from None
+    missing = [c for c in COLUMNS if c not in header]
+    if missing:
+        raise FetchError(f"{path}: missing columns {missing} (see pdl_companies.sql)")
+    return rows
+
+
 def write_atomic(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.new")
@@ -166,11 +181,6 @@ def main(argv: list[str] | None = None) -> int:
         fetch(args.sources, args.query)
     except FetchError as exc:
         log.error("pdl: fetch failed, keeping existing file: %s", exc)
-        return 1
-    try:  # add the new companies to the LinkedIn checklist
-        linkedin_checks.sync(args.sources)
-    except linkedin_checks.ChecksError as exc:
-        log.error("pdl: companies saved, but the LinkedIn checklist was not updated: %s", exc)
         return 1
     return 0
 

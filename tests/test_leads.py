@@ -1,4 +1,4 @@
-"""Tests for the lead pipeline: linkedin_checks.py, fetch_serpapi.py, ingest_leads.py and marts.mart_leads.
+"""Tests for the lead pipeline: fetch_serpapi.py, ingest_leads.py and marts.mart_leads.
 
 No network: the SerpApi session is faked. Database tests use the `conn` fixture from conftest.py and
 run only when TEST_DATABASE_URL points at a disposable database.
@@ -17,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fetch_pdl  # noqa: E402
 import fetch_serpapi  # noqa: E402
 import ingest_leads  # noqa: E402
-import linkedin_checks  # noqa: E402
 from conftest import DB_URL  # noqa: E402
 from dbt_runner import build  # noqa: E402
 
@@ -41,70 +40,16 @@ def write_companies(sources: Path, rows=COMPANIES) -> Path:
     return path
 
 
-def fill_checks(sources: Path, **pages) -> Path:
-    """Sync the checklist, then set linkedin_page (and website_on_linkedin with 'exists:<url>')."""
-    path = linkedin_checks.sync(sources)
-    rows = linkedin_checks.read_csv(path)
-    for r in rows:
-        if r["pdl_id"] in pages:
-            page, _, site = pages[r["pdl_id"]].partition(":")
-            r.update(linkedin_page=page, website_on_linkedin=site, checked_by="jj", checked_at="2026-12-11")
-    path.write_bytes(linkedin_checks.to_csv(rows))
-    return path
+def test_read_companies_lowercases_snowflake_column_names(tmp_path):
+    rows = fetch_pdl.read_companies(write_companies(tmp_path))
+    assert rows[0]["id"] == "A1" and rows[0]["country"] == "france"
 
 
-# --------------------------------------------------------------------------- linkedin_checks
-
-
-def test_sync_creates_checklist_with_clickable_links(tmp_path):
-    write_companies(tmp_path)
-    rows = linkedin_checks.read_csv(linkedin_checks.sync(tmp_path))
-    assert [r["pdl_id"] for r in rows] == ["A1", "B2", "C3", "D4"]
-    assert rows[0]["linkedin_url"] == "https://linkedin.com/company/777-bar"
-    assert all(r["linkedin_page"] == "" for r in rows)
-
-
-def test_sync_keeps_filled_rows_and_adds_new_companies(tmp_path):
-    write_companies(tmp_path, COMPANIES[:2])
-    fill_checks(tmp_path, A1="exists:https://777.fr")
-    write_companies(tmp_path, COMPANIES[1:])  # A1 dropped out, C3 and D4 are new
-    rows = {r["pdl_id"]: r for r in linkedin_checks.read_csv(linkedin_checks.sync(tmp_path))}
-    assert set(rows) == {"A1", "B2", "C3", "D4"}
-    assert rows["A1"]["linkedin_page"] == "exists" and rows["A1"]["website_on_linkedin"] == "https://777.fr"
-
-
-def test_sync_does_not_rewrite_an_unchanged_checklist(tmp_path):
-    write_companies(tmp_path)
-    path = linkedin_checks.sync(tmp_path)
-    os.utime(path, ns=(1, 1))
-    linkedin_checks.sync(tmp_path)
-    assert path.stat().st_mtime_ns == 1
-
-
-def test_read_csv_accepts_spreadsheet_exports(tmp_path):
-    path = tmp_path / "x.csv"
-    path.write_bytes("﻿PDL_ID;Name;linkedin_page\nA1;café;Exists\n;;\n".encode())
-    assert linkedin_checks.read_csv(path) == [{"pdl_id": "A1", "name": "café", "linkedin_page": "Exists"}]
-
-
-@pytest.mark.parametrize("change, message", [
-    ({"linkedin_page": "maybe"}, "linkedin_page must be"),
-    ({"employees_on_linkedin": "about 5"}, "whole number"),
-    ({"checked_at": "11/12/2026"}, "checked_at must look like"),
-    ({"pdl_id": "B2"}, "appears twice"),
-])
-def test_validate_rejects_bad_rows(tmp_path, change, message):
-    rows = [{"pdl_id": "A1"}, {"pdl_id": "B2"}]
-    rows[0].update(change)
-    with pytest.raises(linkedin_checks.ChecksError, match=message):
-        linkedin_checks.validate(rows, tmp_path / "x.csv")
-
-
-def test_fetch_pdl_main_updates_the_checklist(tmp_path, monkeypatch):
-    monkeypatch.setattr(fetch_pdl, "fetch", lambda sources, query: write_companies(sources))
-    monkeypatch.setattr(fetch_pdl, "load_dotenv", lambda *a, **k: None)
-    assert fetch_pdl.main(["--sources", str(tmp_path)]) == 0
-    assert (tmp_path / "pdl" / "linkedin_checks.csv").exists()
+def test_read_companies_needs_every_column(tmp_path):
+    path = tmp_path / "companies.csv"
+    path.write_text("ID,NAME\nA1,x\n")
+    with pytest.raises(fetch_pdl.FetchError, match="missing columns"):
+        fetch_pdl.read_companies(path)
 
 
 # --------------------------------------------------------------------------- fetch_serpapi
@@ -142,8 +87,8 @@ def no_sleep(monkeypatch):
     monkeypatch.setattr(fetch_serpapi.time, "sleep", lambda _: None)
 
 
-def test_fetch_searches_every_company_without_any_linkedin_check(tmp_path):
-    write_companies(tmp_path)  # no linkedin_checks.csv at all
+def test_fetch_searches_every_company(tmp_path):
+    write_companies(tmp_path)
     s = FakeSession()
     counts = fetch_serpapi.fetch(tmp_path, KEY, session=s)
     assert counts == {"searched": 4, "fresh": 0, "failed": 0, "over_budget": 0}
@@ -157,12 +102,6 @@ def test_fetch_searches_every_company_without_any_linkedin_check(tmp_path):
     assert s.calls[-2][1]["gl"] == "uk"  # D4, United Kingdom: SerpApi's code is uk, not gb
     assert (tmp_path / "serpapi" / "A1" / "search.json").read_bytes() == b'{"organic_results": []}'
     assert (tmp_path / "serpapi" / "D4" / "maps.json").exists()
-
-
-def test_fetch_ignores_the_linkedin_checklist(tmp_path):
-    write_companies(tmp_path)
-    fill_checks(tmp_path, A1="gone", B2="wrong_company")
-    assert fetch_serpapi.fetch(tmp_path, KEY, session=FakeSession())["searched"] == 4
 
 
 def test_fetch_rejects_a_country_without_a_google_country(tmp_path):
@@ -250,7 +189,7 @@ def test_non_json_response_is_an_error(tmp_path):
     assert counts["failed"] == 4 and not (tmp_path / "serpapi").exists()
 
 
-def test_missing_key_or_checklist(tmp_path, monkeypatch):
+def test_missing_key_or_company_list(tmp_path, monkeypatch):
     monkeypatch.delenv(fetch_serpapi.KEY_ENV, raising=False)
     with pytest.raises(fetch_serpapi.FetchError, match="SERPAPI_API_KEY"):
         fetch_serpapi.fetch(tmp_path)
@@ -268,7 +207,7 @@ def test_every_pdl_country_in_the_query_has_a_google_country():
 
 # A1: Maps result names the company (phone, website, address), plus a generic and a personal email.
 # B2: the first Maps result is another business (low), the web results have its Facebook page.
-# C3: Google has nothing, but the (optional) LinkedIn check lists a website.  D4: not checked, not searched.
+# C3: Google has nothing.  D4: not searched yet.
 SEARCH = {
     "A1": {"organic_results": [
         {"position": 1, "title": "777 Bar Restaurant - Lyon", "link": "https://www.777bar-restaurant.fr/",
@@ -317,10 +256,9 @@ def leads(conn) -> dict[str, dict]:
 
 def test_discover_parses_every_lead_file(tmp_path):
     write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists")
     write_serpapi(tmp_path)
     files = ingest_leads.discover(tmp_path)
-    assert [f.source for f in files] == ["pdl", "linkedin_checks"] + ["serpapi"] * 6
+    assert [f.source for f in files] == ["pdl"] + ["serpapi"] * 6
     assert files[0].rows[0][:2] == ("A1", "777 - bar restaurant")
 
 
@@ -332,7 +270,6 @@ def test_parse_companies_rejects_duplicate_ids(tmp_path):
 
 def test_mart_leads(conn, tmp_path):
     write_companies(tmp_path)
-    fill_checks(tmp_path, A1="exists", C3="exists:https://zebra.de")  # B2 found without a LinkedIn check
     write_serpapi(tmp_path)
     assert set(ingest(conn, tmp_path)) == {"loaded"}
     assert set(ingest(conn, tmp_path)) == {"skipped"}  # rerun loads nothing
@@ -341,7 +278,7 @@ def test_mart_leads(conn, tmp_path):
 
     a = got["A1"]
     assert a["linkedin_url"] == "https://linkedin.com/company/777-bar"
-    assert a["country_code"] == "FRA" and a["linkedin_status"] == "exists"
+    assert a["country_code"] == "FRA"
     assert a["phone"] == "+33 4 00 00 00" and a["address"] == "1 Rue X, Lyon"
     assert a["maps_url"] == "https://maps.google.com/?cid=123456"
     assert a["found_website"] == "https://www.777bar-restaurant.fr/"
@@ -355,28 +292,27 @@ def test_mart_leads(conn, tmp_path):
     assert b["phone"] == "+45 11 22 33 44"  # first Maps result, another name: shown, but low
     assert b["generic_email"] is None  # the Wikipedia snippet doesn't mention the company
     assert b["contactable"] and b["match_confidence"] == "low"
-    assert b["linkedin_status"] == "not checked" and b["linkedin_url"] == "https://linkedin.com/company/nordlys"
+    assert b["linkedin_url"] == "https://linkedin.com/company/nordlys"
 
-    c = got["C3"]  # Google found nothing, but LinkedIn lists a website
-    assert c["found_website"] == "https://zebra.de" and c["contact_channels"] == "website"
-    assert c["match_confidence"] == "high"
+    c = got["C3"]  # searched, Google found nothing
+    assert c["searched_at"] is not None and not c["contactable"] and c["match_confidence"] == "none"
+    assert c["contact_channels"] == ""
 
-    d = got["D4"]
-    assert d["linkedin_status"] == "not checked" and not d["contactable"] and d["match_confidence"] == "none"
+    d = got["D4"]  # not searched yet: still listed, with its LinkedIn link
+    assert d["searched_at"] is None and not d["contactable"] and d["match_confidence"] == "none"
     assert d["linkedin_url"] == "https://linkedin.com/company/quiet"
 
 
-def test_newest_saved_checklist_wins_even_after_undoing_an_edit(conn, tmp_path):
-    write_companies(tmp_path)
-    path = fill_checks(tmp_path, A1="exists")
+def test_newest_saved_company_list_wins_even_when_restoring_an_older_one(conn, tmp_path):
+    path = write_companies(tmp_path, [COMPANIES[0]])
     original = path.read_bytes()
     os.utime(path, ns=(10**18, 10**18))
     ingest(conn, tmp_path)
-    fill_checks(tmp_path, A1="gone")
+    write_companies(tmp_path, [COMPANIES[1]])
     os.utime(path, ns=(2 * 10**18, 2 * 10**18))
     ingest(conn, tmp_path)
-    path.write_bytes(original)  # undo the edit and save again
+    path.write_bytes(original)  # restore the first list
     os.utime(path, ns=(3 * 10**18, 3 * 10**18))
     assert "loaded" in ingest(conn, tmp_path)
     build(conn, DB_URL)
-    assert leads(conn)["A1"]["linkedin_status"] == "exists"
+    assert set(leads(conn)) == {"A1"}

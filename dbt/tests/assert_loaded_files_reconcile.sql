@@ -7,8 +7,6 @@ with raw_rows as (
     union all
     select file_id, count(*) from {{ source('raw', 'pdl_companies') }} group by 1
     union all
-    select file_id, count(*) from {{ source('raw', 'linkedin_checks') }} group by 1
-    union all
     select file_id, count(*) from {{ source('raw', 'serpapi_results') }} group by 1
 )
 
